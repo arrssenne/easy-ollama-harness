@@ -1,0 +1,19 @@
+# Configuration locale (ne pas publier)
+config.json
+.env
+
+# Environnements virtuels et caches Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Projets locaux (garder uniquement le dossier projects/)
+projects/*
+!projects/.gitkeep
+
+# Fichiers OS / éditeurs
+.DS_Store
+Thumbs.db

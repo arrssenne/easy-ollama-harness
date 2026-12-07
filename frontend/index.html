@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Easy Ollama Harness</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- En-tête -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <div>
+          <h1>Easy Ollama Harness</h1>
+          <span class="brand-sub">Harnais web local pour Ollama</span>
+        </div>
+      </div>
+
+      <nav class="main-tabs" aria-label="Navigation principale">
+        <button class="tab-btn active" type="button" data-tab="chat">Chat</button>
+        <button class="tab-btn" type="button" data-tab="projects">Projets</button>
+        <button class="tab-btn" type="button" disabled title="Disponible à l'Étape 3">
+          Fichiers &amp; Vision <span class="tab-tag">Étape 3</span>
+        </button>
+        <button class="tab-btn" type="button" disabled title="Disponible à l'Étape 4">
+          Hugging Face <span class="tab-tag">Étape 4</span>
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <div id="ollama-status-pill" class="status-pill status-checking">
+          <span class="status-indicator"></span>
+          <span id="ollama-status-text">Vérification Ollama…</span>
+        </div>
+        <button
+          id="unload-all-btn"
+          class="btn btn-warning btn-sm"
+          type="button"
+          title="Décharge tous les modèles actifs dans Ollama pour libérer la VRAM (ex. avant d'utiliser ComfyUI)"
+        >
+          Vider VRAM Ollama <span id="running-models-badge" class="badge-counter hidden">0</span>
+        </button>
+        <button id="refresh-all-btn" class="btn btn-ghost btn-sm" type="button" title="Rafraîchir Ollama et modèles">
+          ↻ Actualiser
+        </button>
+        <button id="open-settings-btn" class="btn btn-secondary btn-sm" type="button">
+          ⚙ Settings
+        </button>
+        <button id="open-about-btn" class="btn btn-ghost btn-sm" type="button" title="À propos d'Easy Ollama Harness">
+          ? À propos
+        </button>
+      </div>
+    </header>
+
+    <!-- Vue Chat -->
+    <div id="view-chat" class="workspace">
+      <!-- Barre latérale gauche : projet, modèle, biographie, system prompt -->
+      <aside class="sidebar">
+        <!-- Projet actif & conversations sauvegardées -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Projet actif</h2>
+            <div class="panel-actions">
+              <button id="go-create-project-btn" class="btn btn-ghost btn-xs" type="button" title="Créer ou gérer les projets">
+                + Projet
+              </button>
+            </div>
+          </div>
+
+          <select id="active-project-select" aria-label="Sélectionner un projet">
+            <option value="">— Session libre (sans projet) —</option>
+          </select>
+
+          <div id="project-chats-panel" class="project-chats-panel hidden">
+            <div class="panel-subheader">
+              <span>Conversations</span>
+              <button id="new-project-chat-btn" class="btn btn-ghost btn-xs" type="button">+ Nouveau</button>
+            </div>
+            <div id="project-chats-list" class="chat-history-list"></div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Modèle Ollama</h2>
+            <div class="panel-actions">
+              <button id="unload-model-btn" class="btn btn-ghost btn-xs" type="button" title="Décharger le modèle de la VRAM">
+                Décharger VRAM
+              </button>
+            </div>
+          </div>
+
+          <div class="model-select-row">
+            <select id="model-select" aria-label="Sélectionner un modèle Ollama">
+              <option value="">Chargement des modèles…</option>
+            </select>
+          </div>
+          <p id="model-list-hint" class="muted-text small-note"></p>
+        </section>
+
+        <!-- Fiche / Biographie du modèle -->
+        <section class="panel" id="model-bio-panel">
+          <div class="panel-header">
+            <h2>Fiche du modèle</h2>
+            <span id="bio-loading-badge" class="badge badge-muted hidden">Analyse…</span>
+          </div>
+
+          <div id="model-bio-empty" class="muted-text small-note">
+            Sélectionnez un modèle local pour afficher sa biographie technique (`/api/show`).
+          </div>
+
+          <div id="model-bio-content" class="hidden">
+            <div id="bio-badges" class="badges-row"></div>
+
+            <div id="ctx-warning-banner" class="alert-banner alert-warning hidden">
+              <div id="ctx-warning-text"></div>
+              <button id="fit-ctx-btn" class="btn btn-emerald btn-xs" type="button">
+                Ajuster au max du modèle
+              </button>
+            </div>
+
+            <dl class="specs-grid">
+              <div>
+                <dt>Famille / Arch.</dt>
+                <dd id="spec-arch">—</dd>
+              </div>
+              <div>
+                <dt>Paramètres</dt>
+                <dd id="spec-params">—</dd>
+              </div>
+              <div>
+                <dt>Quantification</dt>
+                <dd id="spec-quant">—</dd>
+              </div>
+              <div>
+                <dt>Contexte max</dt>
+                <dd id="spec-max-ctx">—</dd>
+              </div>
+              <div>
+                <dt>num_ctx actif</dt>
+                <dd id="spec-active-ctx">—</dd>
+              </div>
+              <div>
+                <dt>Température</dt>
+                <dd id="spec-temp">—</dd>
+              </div>
+            </dl>
+
+            <p id="bio-summary" class="bio-summary"></p>
+
+            <details id="bio-sys-details" class="bio-details hidden">
+              <summary>System prompt du Modelfile</summary>
+              <pre id="bio-sys-preview"></pre>
+            </details>
+          </div>
+        </section>
+
+        <!-- System Prompt de session / projet -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2 id="sysprompt-panel-title">System prompt (session)</h2>
+            <button id="save-project-sysprompt-btn" class="btn btn-emerald btn-xs hidden" type="button" title="Enregistrer dans project.json">
+              Sauvegarder
+            </button>
+          </div>
+          <textarea
+            id="session-system-prompt"
+            rows="3"
+            placeholder="Optionnel : instructions système injectées au début de la conversation…"
+          ></textarea>
+        </section>
+
+        <!-- Résumé matériel rapide -->
+        <section class="panel compact-hw">
+          <div class="panel-header">
+            <h2>Matériel détecté</h2>
+            <button id="open-settings-hw-btn" class="btn btn-ghost btn-xs" type="button">Détails</button>
+          </div>
+          <div id="sidebar-hw-summary" class="muted-text small-note">Détection en cours…</div>
+        </section>
+      </aside>
+
+      <!-- Zone de chat -->
+      <main class="chat-stage">
+        <div id="chat-messages" class="chat-messages" aria-live="polite">
+          <div id="chat-empty-state" class="empty-state">
+            <div class="empty-icon">◈</div>
+            <h3>Prêt à piloter Ollama localement</h3>
+            <p>
+              Choisissez un modèle dans la barre latérale, vérifiez sa fiche technique et son contexte maximal,
+              puis envoyez votre message ci-dessous.
+            </p>
+            <p class="muted-text">
+              Astuce : ajustez <code>num_ctx</code> et <code>temperature</code> dans <strong>Settings</strong>.
+            </p>
+          </div>
+        </div>
+
+        <form id="chat-form" class="composer">
+          <textarea
+            id="chat-input"
+            rows="3"
+            placeholder="Écrivez votre message… (Entrée pour envoyer, Maj+Entrée pour nouvelle ligne)"
+          ></textarea>
+          <div class="composer-footer">
+            <div class="composer-left">
+              <button id="new-chat-btn" class="btn btn-ghost btn-sm" type="button">
+                Nouveau chat
+              </button>
+              <span id="stream-status-text" class="muted-text small-note"></span>
+            </div>
+            <div class="composer-right">
+              <button id="stop-btn" class="btn btn-danger" type="button" disabled>
+                ■ Stop
+              </button>
+              <button id="send-btn" class="btn btn-primary" type="submit">
+                Envoyer
+              </button>
+            </div>
+          </div>
+        </form>
+      </main>
+    </div>
+
+    <!-- Vue Projets -->
+    <section id="view-projects" class="projects-stage hidden" aria-label="Gestionnaire de projets">
+      <div class="projects-header">
+        <div>
+          <h2>Gestionnaire de projets</h2>
+          <p class="muted-text small-note">
+            Répertoire actif (<code>workspace_root</code>) :
+            <span id="projects-workspace-label" class="mono-path">—</span>
+          </p>
+        </div>
+        <div class="topbar-actions">
+          <button id="refresh-projects-btn" class="btn btn-ghost btn-sm" type="button">↻ Rafraîchir</button>
+          <button id="projects-open-settings-btn" class="btn btn-secondary btn-sm" type="button">Changer dans Settings</button>
+        </div>
+      </div>
+
+      <div class="projects-layout">
+        <section class="panel project-form-panel">
+          <div class="panel-header">
+            <h2 id="project-form-title">Créer un projet</h2>
+          </div>
+          <form id="project-form" class="settings-form">
+            <label class="field">
+              <span>Nom du projet (sous-dossier)</span>
+              <input id="proj-name" type="text" maxlength="80" required placeholder="ex. MonAssistantCode" />
+            </label>
+
+            <label class="field">
+              <span>Description</span>
+              <input id="proj-description" type="text" placeholder="Optionnel : objectif du projet" />
+            </label>
+
+            <label class="field">
+              <span>Modèle par défaut (optionnel)</span>
+              <input id="proj-default-model" type="text" placeholder="ex. qwen2.5:14b ou laisser vide" />
+            </label>
+
+            <label class="field">
+              <span>System prompt du projet (<code>project.json</code>)</span>
+              <textarea id="proj-system-prompt" rows="5" placeholder="Instructions permanentes pour toutes les discussions de ce projet…"></textarea>
+            </label>
+
+            <div id="project-form-feedback" class="alert-banner hidden"></div>
+
+            <div class="modal-footer">
+              <button id="project-form-cancel" class="btn btn-ghost hidden" type="button">Annuler l'édition</button>
+              <button id="project-form-submit" class="btn btn-emerald" type="submit">Créer le projet</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="projects-list-panel">
+          <div id="projects-list" class="projects-grid"></div>
+        </section>
+      </div>
+    </section>
+  </div>
+
+  <!-- Modale Settings & Matériel -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="settings-title">Paramètres &amp; Matériel</h2>
+        <button id="close-settings-btn" class="btn btn-ghost btn-sm" type="button" aria-label="Fermer">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Bloc Matériel -->
+        <section class="settings-section">
+          <div class="section-title-row">
+            <h3>Matériel local (RAM &amp; GPU/VRAM)</h3>
+            <button id="refresh-hw-btn" class="btn btn-ghost btn-xs" type="button">↻ Rafraîchir</button>
+          </div>
+          <div id="hardware-details" class="hardware-grid">
+            Chargement…
+          </div>
+        </section>
+
+        <!-- Bloc Installation Ollama -->
+        <section class="settings-section">
+          <div class="section-title-row">
+            <h3>Installation Ollama locale</h3>
+            <button id="refresh-ollama-info-btn" class="btn btn-ghost btn-xs" type="button">↻ Rafraîchir</button>
+          </div>
+          <div id="ollama-info-details" class="hardware-grid">
+            Chargement…
+          </div>
+        </section>
+
+        <!-- Formulaire config.json -->
+        <section class="settings-section">
+          <h3>Configuration (<code>config.json</code>)</h3>
+          <form id="settings-form" class="settings-form">
+            <label class="field">
+              <span>URL de base Ollama</span>
+              <input id="cfg-ollama-url" type="url" required placeholder="http://127.0.0.1:11434" />
+            </label>
+
+            <label class="field">
+              <span>Répertoire principal des projets (<code>workspace_root</code>)</span>
+              <input id="cfg-workspace-root" type="text" required placeholder="./projects" />
+              <small id="cfg-workspace-resolved" class="muted-text"></small>
+            </label>
+
+            <div class="field-row">
+              <label class="field">
+                <span>Taille de contexte (<code>num_ctx</code>)</span>
+                <input id="cfg-num-ctx" type="number" min="512" max="2097152" step="1" required />
+                <div class="shortcut-row" aria-label="Raccourcis num_ctx">
+                  <button type="button" class="btn btn-chip" data-ctx="8192">8K (8192)</button>
+                  <button type="button" class="btn btn-chip" data-ctx="32768">32K (32768)</button>
+                  <button type="button" class="btn btn-chip" data-ctx="131072">128K (131072)</button>
+                  <button type="button" class="btn btn-chip" data-ctx="262144">256K (262144)</button>
+                </div>
+              </label>
+            </div>
+
+            <div class="field-two-cols">
+              <label class="field">
+                <span>Température (0.0 – 2.0)</span>
+                <div class="temp-inputs">
+                  <input id="cfg-temperature-range" type="range" min="0" max="2" step="0.05" />
+                  <input id="cfg-temperature" type="number" min="0" max="2" step="0.05" required />
+                </div>
+              </label>
+
+              <label class="field">
+                <span>Keep alive VRAM</span>
+                <input id="cfg-keep-alive" type="text" required placeholder="5m" />
+              </label>
+            </div>
+
+            <div id="settings-feedback" class="alert-banner hidden"></div>
+
+            <div class="modal-footer">
+              <button id="cancel-settings-btn" class="btn btn-ghost" type="button">Fermer</button>
+              <button id="save-settings-btn" class="btn btn-emerald" type="submit">Enregistrer</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale À propos -->
+  <div id="about-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="about-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="about-title">À propos — Easy Ollama Harness</h2>
+        <button id="close-about-btn" class="btn btn-ghost btn-sm" type="button" aria-label="Fermer">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <section class="settings-section">
+          <h3>Informations</h3>
+          <dl class="about-list">
+            <div>
+              <dt>Application</dt>
+              <dd>Easy Ollama Harness · <strong>v0.2.0</strong> (Étape 2)</dd>
+            </div>
+            <div>
+              <dt>Auteur</dt>
+              <dd>
+                <strong>Arrssenne</strong> —
+                <a class="about-link" href="https://github.com/arrssenne" target="_blank" rel="noopener noreferrer">
+                  github.com/arrssenne
+                </a>
+              </dd>
+            </div>
+            <div>
+              <dt>Dépôt GitHub</dt>
+              <dd>
+                <a class="about-link" href="https://github.com/arrssenne/easy-ollama-harness" target="_blank" rel="noopener noreferrer">
+                  github.com/arrssenne/easy-ollama-harness
+                </a>
+                ·
+                <a class="about-link" href="https://github.com/arrssenne/easy-ollama-harness/issues" target="_blank" rel="noopener noreferrer">
+                  Issues / Bugs
+                </a>
+              </dd>
+            </div>
+            <div>
+              <dt>Pile technique</dt>
+              <dd>Python 3 · FastAPI · Uvicorn · HTTPX · psutil · HTML/CSS/JS vanilla (sans Node.js ni SQL)</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="settings-section">
+          <h3>Aide-mémoire rapide</h3>
+          <ul class="about-tips">
+            <li><code>Entrée</code> pour envoyer un message · <code>Maj+Entrée</code> pour insérer une nouvelle ligne.</li>
+            <li><strong>Vider VRAM Ollama</strong> décharge tous les modèles actifs dans Ollama avant d'utiliser ComfyUI.</li>
+            <li><strong>Settings</strong> affiche le GPU/VRAM, la RAM, la version d'Ollama, le dossier des modèles et le réglage <code>num_ctx</code>.</li>
+          </ul>
+        </section>
+
+        <div class="modal-footer">
+          <button id="close-about-footer-btn" class="btn btn-secondary" type="button">Fermer</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
