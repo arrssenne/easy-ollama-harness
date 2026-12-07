@@ -78,5 +78,5 @@ Les modifications faites depuis le panneau **Settings** sont enregistrées dans 
 ## Suivi du projet
 
 - **Date :** 2026-12-07
-- **État actuel :** Étapes 1 à 3 complétées (fondations, `config.json`, détecteur matériel `hardware.py`, client Ollama HTTPX + fiche modèle `parse_model_bio`, détection installation Ollama CLI + dossier modèles dans Settings, bouton **Vider VRAM Ollama**, bouton `? À propos`, gestionnaire de projets `projects.py` + conversations `chats/*.json`, Vision par glisser-déposer avec alerte modèle non-Vision, pièces jointes texte/code, éditeur sécurisé & propositions de fichiers avec diff et sauvegardes horodatées `.backups/` ; `51 passed` sous `pytest`).
-- **Prochaines étapes :** Voir `AGENTS.md` (Étape 4 : Recherche Hugging Face assistée par LLM + Pull Ollama).
+- **État actuel :** **v1.0.0 complète (Étapes 1 à 4)** — gestion `config.json`, détecteur matériel `hardware.py`, installation Ollama CLI + dossier modèles, bouton **Vider VRAM Ollama**, fiche biographie `/api/show`, chat streaming + Stop, gestionnaire de projets & chats `chats/*.json`, Vision par glisser-déposer + alerte non-Vision + pièces jointes texte + éditeur/propositions de fichiers avec diff et `.backups/`, et recherche Hugging Face GGUF assistée par conseiller IA matériel + Pull Ollama en streaming (`56 passed` sous `pytest`).
+- **Prochaines étapes :** Évolutions futures à définir selon les besoins (voir `AGENTS.md`).

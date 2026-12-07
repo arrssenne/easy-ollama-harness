@@ -22,6 +22,11 @@
     pendingImages: [],
     pendingFiles: [],
     pendingWriteProposal: null,
+    hfResults: [],
+    hfMessages: [],
+    hfStreaming: false,
+    hfAbortController: null,
+    hfPullAbortController: null,
   };
 
   const el = {
@@ -29,6 +34,7 @@
     viewChat: document.getElementById("view-chat"),
     viewProjects: document.getElementById("view-projects"),
     viewFiles: document.getElementById("view-files"),
+    viewHf: document.getElementById("view-hf"),
 
     ollamaStatusPill: document.getElementById("ollama-status-pill"),
     ollamaStatusText: document.getElementById("ollama-status-text"),
@@ -146,6 +152,27 @@
     confirmFileDiff: document.getElementById("confirm-file-diff"),
     confirmFileFeedback: document.getElementById("confirm-file-feedback"),
     commitFileWriteBtn: document.getElementById("commit-file-write-btn"),
+
+    hfSearchForm: document.getElementById("hf-search-form"),
+    hfQuery: document.getElementById("hf-query"),
+    hfSort: document.getElementById("hf-sort"),
+    hfGgufOnly: document.getElementById("hf-gguf-only"),
+    hfUncensoredOnly: document.getElementById("hf-uncensored-only"),
+    hfSearchBtn: document.getElementById("hf-search-btn"),
+    hfPullStatus: document.getElementById("hf-pull-status"),
+    hfPullText: document.getElementById("hf-pull-text"),
+    hfPullBar: document.getElementById("hf-pull-bar"),
+    hfPullCancelBtn: document.getElementById("hf-pull-cancel-btn"),
+    hfResults: document.getElementById("hf-results"),
+    hfHwBanner: document.getElementById("hf-hw-banner"),
+    hfAssistantModel: document.getElementById("hf-assistant-model"),
+    hfNewChatBtn: document.getElementById("hf-new-chat-btn"),
+    hfChatMessages: document.getElementById("hf-chat-messages"),
+    hfChatForm: document.getElementById("hf-chat-form"),
+    hfChatInput: document.getElementById("hf-chat-input"),
+    hfStreamStatus: document.getElementById("hf-stream-status"),
+    hfStopBtn: document.getElementById("hf-stop-btn"),
+    hfSendBtn: document.getElementById("hf-send-btn"),
   };
 
   function escapeHtml(text) {
@@ -223,6 +250,15 @@
     } else {
       el.sidebarHwSummary.innerHTML =
         `<strong>Mode CPU</strong> · RAM ${escapeHtml(String(ram.available_gb ?? "?"))} / ${escapeHtml(String(ram.total_gb ?? "?"))} Go`;
+    }
+
+    if (gpus.length > 0) {
+      const g0 = gpus[0];
+      el.hfHwBanner.innerHTML =
+        `Matériel : <strong>${escapeHtml(g0.name)}</strong> (${escapeHtml(String(g0.vram_free_gb ?? "?"))} / ${escapeHtml(String(g0.vram_total_gb ?? "?"))} Go VRAM) · RAM ${escapeHtml(String(ram.available_gb ?? "?"))} / ${escapeHtml(String(ram.total_gb ?? "?"))} Go`;
+    } else {
+      el.hfHwBanner.innerHTML =
+        `Matériel : <strong>Mode CPU</strong> · RAM ${escapeHtml(String(ram.available_gb ?? "?"))} / ${escapeHtml(String(ram.total_gb ?? "?"))} Go`;
     }
 
     const cards = [];
@@ -469,22 +505,30 @@
       state.models = Array.isArray(data.models) ? data.models : [];
       if (state.models.length === 0) {
         el.modelSelect.innerHTML = '<option value="">Aucun modèle local installé</option>';
+        el.hfAssistantModel.innerHTML = '<option value="">Aucun modèle local installé</option>';
         el.modelListHint.textContent = "Exécutez par exemple `ollama pull llama3.2` pour installer un modèle.";
         renderModelBio(null);
         return;
       }
 
-      el.modelSelect.innerHTML = state.models
+      const optsHtml = state.models
         .map((m) => `<option value="${escapeHtml(m.name)}">${escapeHtml(m.name)} (${m.size_gb} Go)</option>`)
         .join("");
+      el.modelSelect.innerHTML = optsHtml;
+      const prevHfModel = el.hfAssistantModel.value;
+      el.hfAssistantModel.innerHTML = optsHtml;
 
       const stillExists = state.models.some((m) => m.name === state.selectedModel);
       state.selectedModel = stillExists ? state.selectedModel : state.models[0].name;
       el.modelSelect.value = state.selectedModel;
+      el.hfAssistantModel.value = state.models.some((m) => m.name === prevHfModel)
+        ? prevHfModel
+        : state.selectedModel;
       el.modelListHint.textContent = `${state.models.length} modèle(s) local(aux) disponible(s).`;
       await loadSelectedModelBio(state.selectedModel);
     } catch (err) {
       el.modelSelect.innerHTML = '<option value="">Ollama hors ligne</option>';
+      el.hfAssistantModel.innerHTML = '<option value="">Ollama hors ligne</option>';
       el.modelListHint.textContent = err.message;
       renderModelBio(null);
     }
@@ -854,10 +898,285 @@
     el.viewChat.classList.toggle("hidden", tabName !== "chat");
     el.viewProjects.classList.toggle("hidden", tabName !== "projects");
     el.viewFiles.classList.toggle("hidden", tabName !== "files");
+    el.viewHf.classList.toggle("hidden", tabName !== "hf");
     if (tabName === "projects") {
       loadProjects();
     } else if (tabName === "files") {
       loadProjectFiles();
+    }
+  }
+
+  function renderHfResults(models) {
+    state.hfResults = models;
+    if (!models || models.length === 0) {
+      el.hfResults.innerHTML = '<div class="empty-state" style="margin:0; max-width:none;"><h3>Aucun modèle trouvé</h3><p class="muted-text">Essayez d\'autres mots-clés ou décochez un filtre.</p></div>';
+      return;
+    }
+
+    el.hfResults.innerHTML = models
+      .map((m, idx) => {
+        const badges = [];
+        if (m.is_gguf) badges.push('<span class="badge badge-emerald">GGUF</span>');
+        if (m.uncensored_hint) badges.push('<span class="badge badge-amber">Indice Uncensored</span>');
+        badges.push(`<span class="badge badge-muted">⬇ ${formatNumber(m.downloads)}</span>`);
+        badges.push(`<span class="badge badge-muted">♥ ${formatNumber(m.likes)}</span>`);
+
+        return `
+          <article class="hf-card">
+            <div class="hf-card-head">
+              <a class="about-link" href="${escapeHtml(m.hf_url)}" target="_blank" rel="noopener noreferrer">
+                ${escapeHtml(m.id)}
+              </a>
+              <div class="badges-row" style="margin-bottom:0;">${badges.join("")}</div>
+            </div>
+            <div class="hf-cmd-row">
+              <code id="hf-cmd-${idx}">${escapeHtml(m.ollama_run_cmd)}</code>
+              <input class="hf-quant-input" type="text" data-hf-quant="${idx}" placeholder="tag ex. Q4_K_M" title="Optionnel : tag de quantification GGUF" />
+              <button type="button" class="btn btn-ghost btn-xs" data-hf-copy="${idx}">Copier</button>
+              <button type="button" class="btn btn-emerald btn-xs" data-hf-pull="${idx}">⬇ Pull Ollama</button>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+
+    el.hfResults.querySelectorAll("[data-hf-quant]").forEach((input) => {
+      input.addEventListener("input", () => {
+        const idx = Number(input.getAttribute("data-hf-quant"));
+        const m = state.hfResults[idx];
+        const tag = input.value.trim();
+        const target = tag ? `${m.ollama_pull_target}:${tag}` : m.ollama_pull_target;
+        const codeEl = document.getElementById(`hf-cmd-${idx}`);
+        if (codeEl) codeEl.textContent = `ollama run ${target}`;
+      });
+    });
+
+    el.hfResults.querySelectorAll("[data-hf-copy]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const idx = Number(btn.getAttribute("data-hf-copy"));
+        const codeEl = document.getElementById(`hf-cmd-${idx}`);
+        if (codeEl && navigator.clipboard) {
+          await navigator.clipboard.writeText(codeEl.textContent);
+          btn.textContent = "Copié ✓";
+          setTimeout(() => { btn.textContent = "Copier"; }, 1400);
+        }
+      });
+    });
+
+    el.hfResults.querySelectorAll("[data-hf-pull]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-hf-pull"));
+        const m = state.hfResults[idx];
+        const quantInput = el.hfResults.querySelector(`[data-hf-quant="${idx}"]`);
+        const tag = quantInput ? quantInput.value.trim() : "";
+        const target = tag ? `${m.ollama_pull_target}:${tag}` : m.ollama_pull_target;
+        startHfPull(target);
+      });
+    });
+  }
+
+  async function runHfSearch() {
+    el.hfSearchBtn.disabled = true;
+    el.hfResults.innerHTML = '<div class="muted-text">Recherche sur Hugging Face…</div>';
+    try {
+      const params = new URLSearchParams({
+        q: el.hfQuery.value.trim(),
+        gguf_only: String(el.hfGgufOnly.checked),
+        uncensored_only: String(el.hfUncensoredOnly.checked),
+        sort: el.hfSort.value,
+        limit: "20",
+      });
+      const data = await apiJson(`/api/hf/search?${params.toString()}`);
+      renderHfResults(data.models || []);
+    } catch (err) {
+      el.hfResults.innerHTML = `<div class="alert-banner alert-error">${escapeHtml(err.message)}</div>`;
+    } finally {
+      el.hfSearchBtn.disabled = false;
+    }
+  }
+
+  async function startHfPull(targetModel) {
+    if (state.hfPullAbortController) {
+      state.hfPullAbortController.abort();
+    }
+    const controller = new AbortController();
+    state.hfPullAbortController = controller;
+    el.hfPullStatus.className = "alert-banner alert-warning";
+    el.hfPullStatus.classList.remove("hidden");
+    el.hfPullText.textContent = `Démarrage de ollama pull ${targetModel}…`;
+    el.hfPullBar.style.width = "0%";
+
+    try {
+      const resp = await fetch("/api/models/pull", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({ model: targetModel }),
+      });
+      if (!resp.ok || !resp.body) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData.detail || `Erreur HTTP ${resp.status}`);
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t) continue;
+          let evt;
+          try { evt = JSON.parse(t); } catch { continue; }
+          if (evt.type === "progress") {
+            const pct = evt.percent !== null && evt.percent !== undefined ? ` (${evt.percent}%)` : "";
+            el.hfPullText.textContent = `${targetModel} : ${evt.status}${pct}`;
+            if (evt.percent !== null && evt.percent !== undefined) {
+              el.hfPullBar.style.width = `${Math.min(100, evt.percent)}%`;
+            }
+          } else if (evt.type === "done") {
+            el.hfPullStatus.className = "alert-banner alert-success";
+            el.hfPullText.textContent = `Téléchargement terminé : ${evt.model}`;
+            el.hfPullBar.style.width = "100%";
+            await loadModels();
+          } else if (evt.type === "error") {
+            throw new Error(evt.detail || "Erreur pull Ollama");
+          }
+        }
+      }
+    } catch (err) {
+      if (err.name === "AbortError") {
+        el.hfPullText.textContent = `Téléchargement annulé (${targetModel}).`;
+      } else {
+        el.hfPullStatus.className = "alert-banner alert-error";
+        el.hfPullText.textContent = `Échec du téléchargement : ${err.message}`;
+      }
+    } finally {
+      state.hfPullAbortController = null;
+    }
+  }
+
+  function renderHfSearchSuggestions(wrapper, text) {
+    const existing = wrapper.querySelector(".hf-search-suggest-row");
+    if (existing) existing.remove();
+    const regex = /\[HF_SEARCH:\s*([^\]]+)\]/gi;
+    const queries = [];
+    let match;
+    while ((match = regex.exec(String(text || ""))) !== null) {
+      const q = match[1].trim();
+      if (q && !queries.includes(q)) queries.push(q);
+    }
+    if (queries.length === 0) return;
+
+    const row = document.createElement("div");
+    row.className = "hf-search-suggest-row";
+    for (const q of queries) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-emerald btn-xs";
+      btn.textContent = `🔍 Rechercher "${q}"`;
+      btn.addEventListener("click", () => {
+        el.hfQuery.value = q;
+        runHfSearch();
+      });
+      row.appendChild(btn);
+    }
+    wrapper.appendChild(row);
+  }
+
+  function appendHfMessage(role, content = "") {
+    const wrapper = document.createElement("article");
+    wrapper.className = `message message-${role}`;
+    const roleLabel = document.createElement("div");
+    roleLabel.className = "message-role";
+    roleLabel.textContent = role === "user" ? "Vous" : (el.hfAssistantModel.value || "Conseiller");
+    const body = document.createElement("div");
+    body.className = "message-body";
+    body.innerHTML = formatRichText(content);
+    wrapper.appendChild(roleLabel);
+    wrapper.appendChild(body);
+    el.hfChatMessages.appendChild(wrapper);
+    el.hfChatMessages.scrollTop = el.hfChatMessages.scrollHeight;
+    return { wrapper, body };
+  }
+
+  async function sendHfAdvisorMessage(text) {
+    if (state.hfStreaming) return;
+    const model = el.hfAssistantModel.value;
+    if (!model) {
+      el.hfStreamStatus.textContent = "Aucun modèle Ollama local sélectionné.";
+      return;
+    }
+    state.hfMessages.push({ role: "user", content: text });
+    appendHfMessage("user", text);
+    const slot = appendHfMessage("assistant", "");
+    let assistantText = "";
+
+    const controller = new AbortController();
+    state.hfAbortController = controller;
+    state.hfStreaming = true;
+    el.hfSendBtn.disabled = true;
+    el.hfStopBtn.disabled = false;
+    el.hfStreamStatus.textContent = "Analyse matériel & modèles…";
+
+    try {
+      const resp = await fetch("/api/hf/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model,
+          messages: state.hfMessages,
+          search_results: state.hfResults.slice(0, 10),
+        }),
+      });
+      if (!resp.ok || !resp.body) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData.detail || `Erreur HTTP ${resp.status}`);
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t) continue;
+          let evt;
+          try { evt = JSON.parse(t); } catch { continue; }
+          if (evt.type === "token" && evt.content) {
+            assistantText += evt.content;
+            slot.body.innerHTML = formatRichText(assistantText);
+            el.hfChatMessages.scrollTop = el.hfChatMessages.scrollHeight;
+          } else if (evt.type === "error") {
+            throw new Error(evt.detail || "Erreur conseiller IA");
+          }
+        }
+      }
+      if (assistantText) {
+        state.hfMessages.push({ role: "assistant", content: assistantText });
+        renderHfSearchSuggestions(slot.wrapper, assistantText);
+      }
+    } catch (err) {
+      if (err.name === "AbortError") {
+        assistantText += assistantText ? "\n\n[Interrompu]" : "[Interrompu]";
+        slot.body.innerHTML = formatRichText(assistantText);
+      } else {
+        slot.body.innerHTML = `<span class="muted-text">Erreur : ${escapeHtml(err.message)}</span>`;
+      }
+    } finally {
+      state.hfAbortController = null;
+      state.hfStreaming = false;
+      el.hfSendBtn.disabled = false;
+      el.hfStopBtn.disabled = true;
+      el.hfStreamStatus.textContent = "";
     }
   }
 
@@ -1620,6 +1939,41 @@
 
   el.newChatBtn.addEventListener("click", () => {
     clearChatCanvas();
+  });
+
+  el.hfSearchForm.addEventListener("submit", (evt) => {
+    evt.preventDefault();
+    runHfSearch();
+  });
+  el.hfPullCancelBtn.addEventListener("click", () => {
+    if (state.hfPullAbortController) state.hfPullAbortController.abort();
+  });
+  el.hfNewChatBtn.addEventListener("click", () => {
+    if (state.hfAbortController) state.hfAbortController.abort();
+    state.hfMessages = [];
+    el.hfChatMessages.innerHTML = "";
+  });
+  el.hfStopBtn.addEventListener("click", () => {
+    if (state.hfAbortController) state.hfAbortController.abort();
+  });
+  el.hfChatForm.addEventListener("submit", (evt) => {
+    evt.preventDefault();
+    const txt = el.hfChatInput.value.trim();
+    if (!txt || state.hfStreaming) return;
+    el.hfChatInput.value = "";
+    sendHfAdvisorMessage(txt);
+  });
+  el.hfChatInput.addEventListener("keydown", (evt) => {
+    if (evt.key === "Enter" && !evt.shiftKey) {
+      evt.preventDefault();
+      el.hfChatForm.requestSubmit();
+    }
+  });
+  document.querySelectorAll("[data-hf-prompt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const prompt = btn.getAttribute("data-hf-prompt");
+      if (prompt) sendHfAdvisorMessage(prompt);
+    });
   });
 
   async function init() {

@@ -1,4 +1,4 @@
-"""Serveur FastAPI principal pour Easy Ollama Harness (Étapes 1 et 2)."""
+"""Serveur FastAPI principal pour Easy Ollama Harness (v1.0.0 — Étapes 1 à 4)."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from backend.file_tools import (
     read_project_file,
 )
 from backend.hardware import get_hardware_info
+from backend.hf_client import HFSearchError, search_gguf_models
 from backend.ollama_client import (
     OllamaAPIError,
     OllamaClient,
@@ -48,7 +49,7 @@ from backend.projects import (
 
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
 
-app = FastAPI(title="Easy Ollama Harness", version="0.3.0")
+app = FastAPI(title="Easy Ollama Harness", version="1.0.0")
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -143,6 +144,20 @@ class ChatSaveRequest(BaseModel):
     model: str | None = None
 
 
+class PullModelRequest(BaseModel):
+    """Requête de téléchargement d'un modèle via Ollama /api/pull."""
+
+    model: str = Field(..., min_length=1)
+
+
+class HFAssistantRequest(BaseModel):
+    """Requête du mini-chat conseiller Hugging Face relié au matériel local."""
+
+    model: str = Field(..., min_length=1)
+    messages: list[ChatMessageInput] = Field(..., min_length=1)
+    search_results: list[dict[str, Any]] | None = None
+
+
 def _get_config_path(request: Request) -> Path:
     custom = getattr(request.app.state, "config_path", None)
     return Path(custom) if custom else DEFAULT_CONFIG_PATH
@@ -157,6 +172,65 @@ def _get_ollama_client(request: Request, base_url: str) -> OllamaClient:
     if callable(factory):
         return factory(base_url)
     return OllamaClient(base_url=base_url)
+
+
+def _get_hf_search_func(request: Request):
+    custom = getattr(request.app.state, "hf_search_func", None)
+    return custom if callable(custom) else search_gguf_models
+
+
+def _build_hf_advisor_system_prompt(
+    hw_info: dict[str, Any], search_results: list[dict[str, Any]] | None
+) -> str:
+    """Construit le contexte matériel + résultats HF pour le mini-chat conseiller."""
+    ram = hw_info.get("ram") or {}
+    gpus = hw_info.get("gpus") or []
+    if gpus:
+        gpu_lines = [
+            f"- GPU #{g.get('index', 0)} : {g.get('name')} | VRAM totale : {g.get('vram_total_gb')} Go | VRAM libre : {g.get('vram_free_gb')} Go"
+            for g in gpus
+        ]
+        gpu_summary = "\n".join(gpu_lines)
+    else:
+        gpu_summary = "- Aucun GPU dédié détecté (mode CPU uniquement)."
+
+    results_lines: list[str] = []
+    if isinstance(search_results, list) and search_results:
+        for item in search_results[:10]:
+            if not isinstance(item, dict):
+                continue
+            repo_id = item.get("id") or ""
+            if not repo_id:
+                continue
+            flags = []
+            if item.get("is_gguf"):
+                flags.append("GGUF")
+            if item.get("uncensored_hint"):
+                flags.append("indice uncensored")
+            flag_txt = ", ".join(flags) if flags else "standard"
+            results_lines.append(
+                f"- {repo_id} ({flag_txt}, {item.get('downloads', 0)} téléchargements) -> `ollama run hf.co/{repo_id}`"
+            )
+    results_block = (
+        "\n".join(results_lines)
+        if results_lines
+        else "Aucun résultat Hugging Face affiché pour l'instant."
+    )
+
+    return (
+        "Tu es un assistant technique spécialisé dans le choix de modèles GGUF sur Hugging Face pour Ollama.\n"
+        "Réponds en français de façon claire, précise et honnête sans inventer de benchmarks.\n\n"
+        "Matériel local détecté de l'utilisateur :\n"
+        f"{gpu_summary}\n"
+        f"- RAM système : {ram.get('available_gb', '?')} Go libres / {ram.get('total_gb', '?')} Go total\n"
+        f"- Threads CPU : {hw_info.get('cpu_count_logical', '?')}\n\n"
+        "Résultats Hugging Face actuellement affichés :\n"
+        f"{results_block}\n\n"
+        "Consignes :\n"
+        "- Recommande une taille de paramètres et une quantification (ex. Q4_K_M, Q5_K_M, Q8_0) compatibles avec sa VRAM/RAM.\n"
+        "- Quand tu proposes une requête de recherche Hugging Face, ajoute sur une ligne dédiée : [HF_SEARCH: mots-clés]\n"
+        "- Donne la commande exacte `ollama run hf.co/<auteur>/<repo>` quand tu mentionnes un dépôt."
+    )
 
 
 @app.get("/api/health")
@@ -574,6 +648,89 @@ async def api_commit_project_write(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/hf/search")
+async def api_hf_search(
+    request: Request,
+    q: str = Query(default="", description="Mots-clés de recherche"),
+    gguf_only: bool = Query(default=True),
+    uncensored_only: bool = Query(default=False),
+    sort: str = Query(default="downloads"),
+    limit: int = Query(default=20, ge=1, le=50),
+) -> dict[str, Any]:
+    """Recherche des modèles GGUF sur l'API publique Hugging Face."""
+    search_fn = _get_hf_search_func(request)
+    try:
+        models = await search_fn(
+            query=q,
+            gguf_only=gguf_only,
+            uncensored_only=uncensored_only,
+            sort=sort,
+            limit=limit,
+        )
+    except HFSearchError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {
+        "models": models,
+        "count": len(models),
+    }
+
+
+@app.post("/api/hf/assistant")
+async def api_hf_assistant(
+    payload: HFAssistantRequest, request: Request
+) -> StreamingResponse:
+    """Mini-chat conseiller Hugging Face informé du matériel local (RAM/VRAM)."""
+    cfg = _get_active_config(request)
+    client = _get_ollama_client(request, cfg["ollama_base_url"])
+    hw_info = get_hardware_info()
+    sys_prompt = _build_hf_advisor_system_prompt(hw_info, payload.search_results)
+
+    messages = [msg.model_dump(exclude_none=True) for msg in payload.messages]
+    messages = [{"role": "system", "content": sys_prompt}, *messages]
+    options = {
+        "num_ctx": cfg["num_ctx"],
+        "temperature": cfg["temperature"],
+    }
+
+    async def event_stream() -> AsyncIterator[bytes]:
+        async for event in client.chat_stream(
+            model=payload.model.strip(),
+            messages=messages,
+            options=options,
+            keep_alive=cfg["keep_alive"],
+            is_disconnected=request.is_disconnected,
+        ):
+            yield (json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8")
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/models/pull")
+async def api_pull_model(
+    payload: PullModelRequest, request: Request
+) -> StreamingResponse:
+    """Télécharge un modèle Ollama (ou hf.co/...) en streaming NDJSON via /api/pull."""
+    cfg = _get_active_config(request)
+    client = _get_ollama_client(request, cfg["ollama_base_url"])
+
+    async def event_stream() -> AsyncIterator[bytes]:
+        async for event in client.pull_model_stream(
+            model=payload.model.strip(),
+            is_disconnected=request.is_disconnected,
+        ):
+            yield (json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8")
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/")

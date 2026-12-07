@@ -22,9 +22,7 @@
         <button class="tab-btn active" type="button" data-tab="chat">Chat</button>
         <button class="tab-btn" type="button" data-tab="projects">Projets</button>
         <button class="tab-btn" type="button" data-tab="files">Fichiers &amp; Vision</button>
-        <button class="tab-btn" type="button" disabled title="Disponible à l'Étape 4">
-          Hugging Face <span class="tab-tag">Étape 4</span>
-        </button>
+        <button class="tab-btn" type="button" data-tab="hf">Hugging Face</button>
       </nav>
 
       <div class="topbar-actions">
@@ -365,6 +363,103 @@
         </section>
       </div>
     </section>
+
+    <!-- Vue Hugging Face & Conseiller Matériel -->
+    <section id="view-hf" class="projects-stage hidden" aria-label="Recherche Hugging Face et Pull Ollama">
+      <div class="projects-header">
+        <div>
+          <h2>Recherche Hugging Face (GGUF) &amp; Téléchargement Ollama</h2>
+          <p class="muted-text small-note">
+            Recherchez des dépôts GGUF sur l'API publique Hugging Face, demandez conseil à votre modèle local selon votre VRAM, puis lancez <code>ollama run</code> ou <strong>Pull</strong>.
+          </p>
+        </div>
+      </div>
+
+      <div class="hf-layout">
+        <!-- Colonne gauche : Recherche & Pull -->
+        <div class="hf-search-col">
+          <section class="panel">
+            <form id="hf-search-form" class="hf-search-bar">
+              <input id="hf-query" type="text" placeholder="ex. qwen2.5, llama 3 abliterated, deepseek, vision…" />
+              <select id="hf-sort" aria-label="Trier par">
+                <option value="downloads">Plus téléchargés</option>
+                <option value="likes">Plus aimés</option>
+                <option value="lastModified">Plus récents</option>
+              </select>
+              <button id="hf-search-btn" class="btn btn-primary" type="submit">Rechercher</button>
+            </form>
+            <div class="hf-filters-row">
+              <label class="inline-check">
+                <input id="hf-gguf-only" type="checkbox" checked />
+                <span>GGUF uniquement</span>
+              </label>
+              <label class="inline-check">
+                <input id="hf-uncensored-only" type="checkbox" />
+                <span>Uncensored / Abliterated</span>
+              </label>
+            </div>
+          </section>
+
+          <div id="hf-pull-status" class="alert-banner alert-warning hidden">
+            <div class="hf-pull-header">
+              <span id="hf-pull-text">Téléchargement…</span>
+              <button id="hf-pull-cancel-btn" class="btn btn-danger btn-xs" type="button">Annuler</button>
+            </div>
+            <div class="meter"><div id="hf-pull-bar" class="meter-fill" style="width:0%"></div></div>
+          </div>
+
+          <div id="hf-results" class="hf-results-list">
+            <div class="empty-state" style="margin:0; max-width:none;">
+              <div class="empty-icon">◈</div>
+              <h3>Explorez Hugging Face</h3>
+              <p class="muted-text">Lancez une recherche (ou demandez au conseiller IA à droite) pour trouver des modèles GGUF compatibles Ollama.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Colonne droite : Mini-chat conseiller IA -->
+        <section class="panel hf-advisor-panel">
+          <div class="panel-header">
+            <h2>Conseiller IA local</h2>
+            <button id="hf-new-chat-btn" class="btn btn-ghost btn-xs" type="button">Effacer</button>
+          </div>
+
+          <div id="hf-hw-banner" class="hf-hw-banner muted-text small-note">Matériel : chargement…</div>
+
+          <label class="field" style="margin-bottom:8px;">
+            <span>Modèle local utilisé pour le conseil</span>
+            <select id="hf-assistant-model" aria-label="Modèle conseiller Hugging Face">
+              <option value="">Chargement…</option>
+            </select>
+          </label>
+
+          <div class="shortcut-row" style="margin-bottom:8px;">
+            <button type="button" class="btn btn-chip" data-hf-prompt="Trouve-moi un bon modèle uncensored GGUF adapté à ma carte graphique et ma RAM.">
+              Modèle uncensored pour ma VRAM
+            </button>
+            <button type="button" class="btn btn-chip" data-hf-prompt="Quel modèle GGUF léger recommandes-tu pour coder en Python sur ma machine ?">
+              Modèle code GGUF
+            </button>
+            <button type="button" class="btn btn-chip" data-hf-prompt="Recommande-moi un bon modèle Vision GGUF compatible Ollama pour ma VRAM.">
+              Modèle Vision léger
+            </button>
+          </div>
+
+          <div id="hf-chat-messages" class="hf-chat-messages" aria-live="polite"></div>
+
+          <form id="hf-chat-form" class="hf-chat-form">
+            <textarea id="hf-chat-input" rows="2" placeholder="Demandez conseil selon votre GPU/VRAM…"></textarea>
+            <div class="composer-footer">
+              <span id="hf-stream-status" class="muted-text small-note"></span>
+              <div class="composer-right">
+                <button id="hf-stop-btn" class="btn btn-danger btn-sm" type="button" disabled>■ Stop</button>
+                <button id="hf-send-btn" class="btn btn-emerald btn-sm" type="submit">Demander</button>
+              </div>
+            </div>
+          </form>
+        </section>
+      </div>
+    </section>
   </div>
 
   <!-- Modale Settings & Matériel -->
@@ -467,7 +562,7 @@
           <dl class="about-list">
             <div>
               <dt>Application</dt>
-              <dd>Easy Ollama Harness · <strong>v0.3.0</strong> (Étape 3)</dd>
+              <dd>Easy Ollama Harness · <strong>v1.0.0</strong> (v1 complète)</dd>
             </div>
             <div>
               <dt>Auteur</dt>

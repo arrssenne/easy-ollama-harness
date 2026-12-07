@@ -1174,6 +1174,132 @@ select:focus, input:focus, textarea:focus {
   }
 }
 
+/* Étape 4 : Hugging Face & Conseiller IA */
+.hf-layout {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.hf-search-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hf-search-bar {
+  display: grid;
+  grid-template-columns: 1fr 165px auto;
+  gap: 8px;
+}
+
+.hf-filters-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.hf-results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hf-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hf-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hf-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+}
+
+.hf-cmd-row code {
+  flex: 1;
+  min-width: 180px;
+  color: var(--emerald-bright);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.hf-quant-input {
+  width: 110px !important;
+  padding: 4px 7px !important;
+  font-size: 12px !important;
+}
+
+.hf-pull-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hf-advisor-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.hf-hw-banner {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 7px 9px;
+  margin-bottom: 8px;
+}
+
+.hf-chat-messages {
+  min-height: 240px;
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  margin-bottom: 8px;
+}
+
+.hf-search-suggest-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+@media (max-width: 1000px) {
+  .hf-layout {
+    grid-template-columns: 1fr;
+  }
+  .hf-search-bar {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 900px) {
   .workspace {
     grid-template-columns: 1fr;

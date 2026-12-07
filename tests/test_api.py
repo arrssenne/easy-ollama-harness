@@ -107,6 +107,14 @@ class FakeOllamaClient:
             "already_empty": False,
         }
 
+    async def pull_model_stream(
+        self,
+        model: str,
+        is_disconnected=None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        yield {"type": "progress", "status": "downloading", "completed": 50, "total": 100, "percent": 50.0}
+        yield {"type": "done", "model": model}
+
     async def chat_stream(
         self,
         model: str,
@@ -153,8 +161,10 @@ def test_frontend_routes_served(tmp_path: Path) -> None:
         assert "mailto:" not in r_index.text
         assert 'data-tab="projects"' in r_index.text
         assert 'data-tab="files"' in r_index.text
+        assert 'data-tab="hf"' in r_index.text
         assert "view-projects" in r_index.text
         assert "view-files" in r_index.text
+        assert "view-hf" in r_index.text
         assert "file-confirm-modal" in r_index.text
         assert "active-project-select" in r_index.text
 
@@ -437,3 +447,70 @@ def test_project_files_api_and_vision_chat_proposals(tmp_path: Path) -> None:
         assert fake.last_chat_kwargs["messages"][0]["role"] == "system"
         assert "```file:" in fake.last_chat_kwargs["messages"][0]["content"]
         assert fake.last_chat_kwargs["messages"][1]["images"] == ["data:image/png;base64,iVBORw0KGgo="]
+
+
+def test_hf_search_assistant_and_ollama_pull_api(tmp_path: Path) -> None:
+    fake = _configure_test_app(tmp_path, online=True)
+
+    async def mock_hf_search(**kwargs):
+        return [
+            {
+                "id": "bartowski/Qwen2.5-7B-Instruct-abliterated-GGUF",
+                "author": "bartowski",
+                "downloads": 9000,
+                "likes": 150,
+                "last_modified": "2026-12-01T00:00:00Z",
+                "tags": ["gguf", "abliterated"],
+                "is_gguf": True,
+                "uncensored_hint": True,
+                "uncensored_terms": ["abliterated"],
+                "ollama_pull_target": "hf.co/bartowski/Qwen2.5-7B-Instruct-abliterated-GGUF",
+                "ollama_run_cmd": "ollama run hf.co/bartowski/Qwen2.5-7B-Instruct-abliterated-GGUF",
+                "hf_url": "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-abliterated-GGUF",
+            }
+        ]
+
+    app.state.hf_search_func = mock_hf_search
+    try:
+        with TestClient(app) as client:
+            r_hf = client.get(
+                "/api/hf/search",
+                params={"q": "qwen", "gguf_only": True, "uncensored_only": True},
+            )
+            assert r_hf.status_code == 200
+            data = r_hf.json()
+            assert data["count"] == 1
+            assert data["models"][0]["uncensored_hint"] is True
+
+            # Mini-chat conseiller HF (vérifie injection matériel + résultats HF)
+            with client.stream(
+                "POST",
+                "/api/hf/assistant",
+                json={
+                    "model": "hf.co/user/model:Q4_K_M",
+                    "messages": [{"role": "user", "content": "Un modèle adapté à ma VRAM ?"}],
+                    "search_results": data["models"],
+                },
+            ) as resp:
+                assert resp.status_code == 200
+                evts = [json.loads(line) for line in resp.iter_lines() if line]
+            assert evts[-1]["type"] == "done"
+            sys_content = fake.last_chat_kwargs["messages"][0]["content"]
+            assert "RAM système" in sys_content
+            assert "bartowski/Qwen2.5-7B-Instruct-abliterated-GGUF" in sys_content
+
+            # Pull Ollama en streaming
+            with client.stream(
+                "POST",
+                "/api/models/pull",
+                json={"model": "hf.co/bartowski/Qwen2.5-7B-Instruct-abliterated-GGUF:Q4_K_M"},
+            ) as pull_resp:
+                assert pull_resp.status_code == 200
+                pull_evts = [json.loads(line) for line in pull_resp.iter_lines() if line]
+            assert pull_evts[0]["type"] == "progress"
+            assert pull_evts[-1] == {
+                "type": "done",
+                "model": "hf.co/bartowski/Qwen2.5-7B-Instruct-abliterated-GGUF:Q4_K_M",
+            }
+    finally:
+        app.state.hf_search_func = None

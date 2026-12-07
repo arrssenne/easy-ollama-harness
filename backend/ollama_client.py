@@ -628,3 +628,63 @@ class OllamaClient:
                 "type": "error",
                 "detail": f"Connexion à Ollama interrompue ({self.base_url}) : {exc}",
             }
+
+    async def pull_model_stream(
+        self,
+        model: str,
+        is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Streame la progression de téléchargement Ollama POST /api/pull en NDJSON."""
+        cleaned_model = model.strip()
+        payload = {"model": cleaned_model, "stream": True}
+        timeout = httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0)
+        try:
+            async with httpx.AsyncClient(base_url=self.base_url, timeout=timeout) as client:
+                async with client.stream("POST", "/api/pull", json=payload) as resp:
+                    if resp.status_code >= 400:
+                        body = await resp.aread()
+                        yield {
+                            "type": "error",
+                            "detail": f"Erreur Ollama ({resp.status_code}) : {body.decode('utf-8', errors='replace')}",
+                        }
+                        return
+
+                    async for line in resp.aiter_lines():
+                        if is_disconnected and await is_disconnected():
+                            break
+                        if not line:
+                            continue
+                        try:
+                            chunk = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+
+                        if chunk.get("error"):
+                            yield {"type": "error", "detail": str(chunk["error"])}
+                            return
+
+                        status_txt = str(chunk.get("status") or "")
+                        completed = chunk.get("completed")
+                        total = chunk.get("total")
+                        percent: float | None = None
+                        if isinstance(completed, int) and isinstance(total, int) and total > 0:
+                            percent = round((completed / total) * 100.0, 1)
+
+                        yield {
+                            "type": "progress",
+                            "status": status_txt,
+                            "completed": completed,
+                            "total": total,
+                            "percent": percent,
+                        }
+
+                        if status_txt.lower() == "success":
+                            yield {"type": "done", "model": cleaned_model}
+                            return
+        except asyncio.CancelledError:
+            return
+        except httpx.RequestError as exc:
+            yield {
+                "type": "error",
+                "detail": f"Connexion à Ollama interrompue ({self.base_url}) : {exc}",
+            }

@@ -164,3 +164,52 @@ async def test_unload_all_models_and_generate_fallback(monkeypatch) -> None:
     empty_res = await client.unload_all_models()
     assert empty_res["already_empty"] is True
     assert empty_res["count"] == 0
+
+
+@pytest.mark.anyio
+async def test_pull_model_stream_progress_and_done(monkeypatch) -> None:
+    ndjson_lines = [
+        '{"status": "pulling manifest"}',
+        '{"status": "downloading", "completed": 50, "total": 100}',
+        '{"status": "success"}',
+    ]
+
+    class MockStreamResponse:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def aiter_lines(self):
+            for line in ndjson_lines:
+                yield line
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        def stream(self, method: str, url: str, json=None):
+            return MockStreamResponse()
+
+    monkeypatch.setattr("backend.ollama_client.httpx.AsyncClient", MockAsyncClient)
+    client = OllamaClient("http://127.0.0.1:11434")
+
+    events = [evt async for evt in client.pull_model_stream("hf.co/user/model:Q4_K_M")]
+    assert events[0] == {
+        "type": "progress",
+        "status": "pulling manifest",
+        "completed": None,
+        "total": None,
+        "percent": None,
+    }
+    assert events[1]["percent"] == 50.0
+    assert events[-1] == {"type": "done", "model": "hf.co/user/model:Q4_K_M"}

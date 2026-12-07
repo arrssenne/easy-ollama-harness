@@ -41,12 +41,12 @@ Antigravity Easy Ollama Harness/   (dépôt Git: easy-ollama-harness)
 │   ├── ollama_client.py           # Client HTTPX vers Ollama (/api/version, /api/tags, /api/show, /api/chat stream) + parse_model_bio
 │   ├── file_tools.py              # Validation noms de projets, résolution sécurisée de chemins, backups horodatés
 │   ├── projects.py                # CRUD projets sous workspace_root (project.json, chats/, files/, .backups/)
-│   ├── hf_client.py               # Stub Étape 4 : recherche API publique Hugging Face (GGUF)
+│   ├── hf_client.py               # Client API publique Hugging Face (recherche GGUF + indice uncensored + commandes hf.co)
 │   └── main.py                    # Application FastAPI, routes /api/* et service du frontend
 ├── frontend/
-│   ├── index.html                 # Interface principale (Chat, fiche modèle, onglets étapes, modale Settings)
+│   ├── index.html                 # Interface complète v1.0.0 (Chat, Projets, Fichiers & Vision, Hugging Face, Settings, À propos)
 │   ├── style.css                  # Thème sombre violet/vert épuré
-│   └── app.js                     # Streaming NDJSON + AbortController, fiche modèle, Settings & matériel
+│   └── app.js                     # Streaming NDJSON + AbortController, Projets, Vision/fichiers, recherche HF & Pull Ollama
 ├── projects/
 │   └── .gitkeep                   # Répertoire workspace_root par défaut
 └── tests/
@@ -112,18 +112,14 @@ Antigravity Easy Ollama Harness/   (dépôt Git: easy-ollama-harness)
 | `POST` | `/api/projects/{name}/files/read` | Lit un fichier texte UTF-8 dans `files/` (validation `is_relative_to`) |
 | `POST` | `/api/projects/{name}/files/preview-write` | Calcule aperçu + diff unifié sans modifier le disque |
 | `POST` | `/api/projects/{name}/files/commit-write` | Sauvegarde l'existant dans `.backups/` puis écrit atomiquement dans `files/` |
+| `GET` | `/api/hf/search` | Recherche sur Hugging Face (`https://huggingface.co/api/models`, filtres `gguf_only`, `uncensored_only`, `sort`, `limit`) |
+| `POST` | `/api/hf/assistant` | Mini-chat conseiller relié à un modèle Ollama local avec contexte matériel RAM/VRAM et résultats HF |
+| `POST` | `/api/models/pull` | Téléchargement Ollama (`/api/pull`) en streaming NDJSON |
 
 Format des événements NDJSON émis par `POST /api/chat` :
 - `{"type": "token", "content": "...", "thinking": "..."}`
 - `{"type": "done", "eval_count": 42, "prompt_eval_count": 15, "total_duration_ms": 812.5, "tokens_per_sec": 51.7}`
 - `{"type": "error", "detail": "..."}`
-
-### Endpoints prévus (Étape 4 — à implémenter ensuite)
-
-- **Étape 4 (Hugging Face + Pull Ollama) :**
-  - `GET /api/hf/search?q=...&sort=...&limit=...`
-  - `POST /api/hf/assistant` (mini-chat relié au modèle local avec contexte matériel)
-  - `POST /api/models/pull` (streaming NDJSON vers Ollama `/api/pull`)
 
 ---
 
@@ -145,7 +141,7 @@ Format des événements NDJSON émis par `POST /api/chat` :
   - [x] Glisser-déposer d'images (encodage base64) + alerte si modèle non-Vision
   - [x] Attachement de fichiers texte/code (`.txt`, `.md`, `.py`, `.json`, `.csv`, etc.)
   - [x] Proposition d'écriture/modification de fichier dans `files/` avec diff/aperçu, confirmation explicite et backup horodaté dans `.backups/` (`backend/file_tools.py` + onglet `Fichiers & Vision`)
-- [ ] **Étape 4 — Recherche Hugging Face assistée par LLM & Téléchargement Ollama :**
-  - [ ] Implémenter `backend/hf_client.py` (`https://huggingface.co/api/models` filtré GGUF)
-  - [ ] Mini-chat conseiller matériel/modèles dans l'onglet Hugging Face
-  - [ ] Affichage `ollama run hf.co/...` et bouton `Pull` en streaming via `/api/pull`
+- [x] **Étape 4 — Recherche Hugging Face assistée par LLM & Téléchargement Ollama :**
+  - [x] Implémenter `backend/hf_client.py` (`https://huggingface.co/api/models` filtré GGUF)
+  - [x] Mini-chat conseiller matériel/modèles dans l'onglet Hugging Face (`POST /api/hf/assistant`)
+  - [x] Affichage `ollama run hf.co/...` et bouton `Pull` en streaming via `POST /api/models/pull`
