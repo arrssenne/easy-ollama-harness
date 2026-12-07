@@ -19,12 +19,16 @@
     activeProjectChats: [],
     activeChatId: null,
     editingProjectName: null,
+    pendingImages: [],
+    pendingFiles: [],
+    pendingWriteProposal: null,
   };
 
   const el = {
     tabButtons: document.querySelectorAll(".tab-btn[data-tab]"),
     viewChat: document.getElementById("view-chat"),
     viewProjects: document.getElementById("view-projects"),
+    viewFiles: document.getElementById("view-files"),
 
     ollamaStatusPill: document.getElementById("ollama-status-pill"),
     ollamaStatusText: document.getElementById("ollama-status-text"),
@@ -71,6 +75,14 @@
     chatMessages: document.getElementById("chat-messages"),
     chatEmptyState: document.getElementById("chat-empty-state"),
     chatForm: document.getElementById("chat-form"),
+    visionWarningBanner: document.getElementById("vision-warning-banner"),
+    chatAttachments: document.getElementById("chat-attachments"),
+    attachImageBtn: document.getElementById("attach-image-btn"),
+    attachImageInput: document.getElementById("attach-image-input"),
+    attachFileBtn: document.getElementById("attach-file-btn"),
+    attachFileInput: document.getElementById("attach-file-input"),
+    fileProposalsToggle: document.getElementById("file-proposals-toggle"),
+    allowFileProposalsChk: document.getElementById("allow-file-proposals-chk"),
     chatInput: document.getElementById("chat-input"),
     sendBtn: document.getElementById("send-btn"),
     stopBtn: document.getElementById("stop-btn"),
@@ -111,6 +123,29 @@
     projectFormCancel: document.getElementById("project-form-cancel"),
     projectFormSubmit: document.getElementById("project-form-submit"),
     projectsList: document.getElementById("projects-list"),
+
+    filesProjectLabel: document.getElementById("files-project-label"),
+    refreshFilesBtn: document.getElementById("refresh-files-btn"),
+    filesNoProject: document.getElementById("files-no-project"),
+    filesWorkspace: document.getElementById("files-workspace"),
+    projectFilesList: document.getElementById("project-files-list"),
+    projectBackupsList: document.getElementById("project-backups-list"),
+    fileEditorClearBtn: document.getElementById("file-editor-clear-btn"),
+    fileEditorAttachBtn: document.getElementById("file-editor-attach-btn"),
+    fileEditorPath: document.getElementById("file-editor-path"),
+    fileEditorContent: document.getElementById("file-editor-content"),
+    fileEditorFeedback: document.getElementById("file-editor-feedback"),
+    fileEditorPreviewBtn: document.getElementById("file-editor-preview-btn"),
+
+    fileConfirmModal: document.getElementById("file-confirm-modal"),
+    closeFileConfirmBtn: document.getElementById("close-file-confirm-btn"),
+    cancelFileConfirmBtn: document.getElementById("cancel-file-confirm-btn"),
+    confirmFileMode: document.getElementById("confirm-file-mode"),
+    confirmFilePath: document.getElementById("confirm-file-path"),
+    confirmFileBackupNote: document.getElementById("confirm-file-backup-note"),
+    confirmFileDiff: document.getElementById("confirm-file-diff"),
+    confirmFileFeedback: document.getElementById("confirm-file-feedback"),
+    commitFileWriteBtn: document.getElementById("commit-file-write-btn"),
   };
 
   function escapeHtml(text) {
@@ -311,6 +346,7 @@
       el.bioSysDetails.classList.add("hidden");
       el.bioSysPreview.textContent = "";
     }
+    updateVisionWarning();
   }
 
   async function loadHealth() {
@@ -472,7 +508,268 @@
     }
   }
 
-  function appendMessageElement(role, content = "", thinking = "", metaText = "") {
+  function updateVisionWarning() {
+    const hasImages = state.pendingImages.length > 0;
+    const visionSupported = Boolean(
+      state.selectedModelBio &&
+        state.selectedModelBio.capabilities &&
+        state.selectedModelBio.capabilities.vision
+    );
+    const showWarn = hasImages && state.selectedModelBio && !visionSupported;
+    el.visionWarningBanner.classList.toggle("hidden", !showWarn);
+  }
+
+  function renderPendingAttachments() {
+    const hasAny = state.pendingImages.length > 0 || state.pendingFiles.length > 0;
+    el.chatAttachments.classList.toggle("hidden", !hasAny);
+    if (!hasAny) {
+      el.chatAttachments.innerHTML = "";
+      updateVisionWarning();
+      return;
+    }
+
+    const chips = [];
+    state.pendingImages.forEach((img, idx) => {
+      chips.push(`
+        <div class="attachment-chip">
+          <img class="attachment-thumb" src="${escapeHtml(img.dataUrl)}" alt="${escapeHtml(img.name)}" />
+          <span>${escapeHtml(img.name)}</span>
+          <button type="button" class="chat-history-del" data-rm-img="${idx}" title="Retirer">✕</button>
+        </div>
+      `);
+    });
+    state.pendingFiles.forEach((f, idx) => {
+      const kb = Math.max(1, Math.round((f.sizeBytes || f.content.length) / 1024));
+      chips.push(`
+        <div class="attachment-chip">
+          <span>📎 ${escapeHtml(f.name)} (${kb} Ko)</span>
+          <button type="button" class="chat-history-del" data-rm-file="${idx}" title="Retirer">✕</button>
+        </div>
+      `);
+    });
+    el.chatAttachments.innerHTML = chips.join("");
+
+    el.chatAttachments.querySelectorAll("[data-rm-img]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-rm-img"));
+        state.pendingImages.splice(idx, 1);
+        renderPendingAttachments();
+      });
+    });
+    el.chatAttachments.querySelectorAll("[data-rm-file]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-rm-file"));
+        state.pendingFiles.splice(idx, 1);
+        renderPendingAttachments();
+      });
+    });
+    updateVisionWarning();
+  }
+
+  async function handleAttachedFiles(fileList) {
+    const files = Array.from(fileList || []);
+    for (const file of files) {
+      if (file.type && file.type.startsWith("image/")) {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error("Lecture image impossible"));
+          reader.readAsDataURL(file);
+        });
+        state.pendingImages.push({ name: file.name, dataUrl });
+      } else {
+        if (file.size > 256 * 1024) {
+          el.streamStatusText.textContent = `Fichier '${file.name}' trop volumineux (> 256 Ko).`;
+          continue;
+        }
+        const text = await file.text();
+        if (text.includes("\u0000")) {
+          el.streamStatusText.textContent = `Fichier binaire '${file.name}' ignoré.`;
+          continue;
+        }
+        state.pendingFiles.push({ name: file.name, content: text, sizeBytes: file.size });
+      }
+    }
+    renderPendingAttachments();
+  }
+
+  function extractFileProposals(rawText) {
+    const proposals = [];
+    const regex = /```file:([^\r\n`]+)\r?\n([\s\S]*?)```/g;
+    let match;
+    while ((match = regex.exec(String(rawText || ""))) !== null) {
+      const path = match[1].trim();
+      if (path) {
+        proposals.push({ path, content: match[2] });
+      }
+    }
+    return proposals;
+  }
+
+  function renderDiffHtml(diffText) {
+    if (!diffText) {
+      return '<span class="muted-text">(Aucune différence textuelle ou fichier vide)</span>';
+    }
+    return diffText
+      .split("\n")
+      .map((line) => {
+        const esc = escapeHtml(line);
+        if (line.startsWith("+") && !line.startsWith("+++")) {
+          return `<div class="diff-line-add">${esc}</div>`;
+        }
+        if (line.startsWith("-") && !line.startsWith("---")) {
+          return `<div class="diff-line-del">${esc}</div>`;
+        }
+        if (line.startsWith("@@") || line.startsWith("---") || line.startsWith("+++")) {
+          return `<div class="diff-line-hunk">${esc}</div>`;
+        }
+        return `<div>${esc}</div>`;
+      })
+      .join("");
+  }
+
+  function closeFileConfirmModal() {
+    el.fileConfirmModal.classList.add("hidden");
+    state.pendingWriteProposal = null;
+  }
+
+  async function openFileConfirmModal(projectName, relPath, newContent) {
+    el.confirmFileFeedback.classList.add("hidden");
+    el.confirmFileDiff.innerHTML = "Calcul de l'aperçu…";
+    el.confirmFilePath.textContent = relPath;
+    el.commitFileWriteBtn.disabled = true;
+    el.fileConfirmModal.classList.remove("hidden");
+
+    try {
+      const preview = await apiJson(
+        `/api/projects/${encodeURIComponent(projectName)}/files/preview-write`,
+        {
+          method: "POST",
+          body: JSON.stringify({ path: relPath, content: newContent }),
+        }
+      );
+      state.pendingWriteProposal = {
+        projectName,
+        path: preview.path,
+        content: preview.new_content,
+      };
+      el.confirmFilePath.textContent = preview.path;
+      el.confirmFileMode.textContent = preview.exists ? "Modification" : "Création";
+      el.confirmFileMode.className = `badge ${preview.exists ? "badge-amber" : "badge-emerald"}`;
+      el.confirmFileBackupNote.textContent = preview.will_backup
+        ? `L'ancienne version sera copiée dans .backups/ (+${preview.lines_added} / -${preview.lines_removed} lignes).`
+        : `Nouveau fichier dans files/ (+${preview.lines_added} lignes).`;
+      el.confirmFileDiff.innerHTML = renderDiffHtml(preview.diff);
+      el.commitFileWriteBtn.disabled = false;
+    } catch (err) {
+      el.confirmFileDiff.innerHTML = "";
+      el.confirmFileFeedback.textContent = err.message;
+      el.confirmFileFeedback.className = "alert-banner alert-error";
+      el.confirmFileFeedback.classList.remove("hidden");
+    }
+  }
+
+  function renderFileProposals(wrapper, assistantText) {
+    const existing = wrapper.querySelector(".file-proposals-box");
+    if (existing) existing.remove();
+    const proposals = extractFileProposals(assistantText);
+    if (proposals.length === 0) return;
+
+    const box = document.createElement("div");
+    box.className = "file-proposals-box";
+    for (const prop of proposals) {
+      const card = document.createElement("div");
+      card.className = "file-proposal-card";
+      const left = document.createElement("div");
+      left.innerHTML = `<span class="muted-text small-note">Proposition fichier :</span> <span class="mono-path">${escapeHtml(prop.path)}</span>`;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-emerald btn-xs";
+      btn.textContent = "Aperçu & Diff";
+      btn.addEventListener("click", () => {
+        if (!state.activeProject) {
+          el.streamStatusText.textContent = "Sélectionnez d'abord un projet actif pour écrire un fichier.";
+          return;
+        }
+        openFileConfirmModal(state.activeProject.name, prop.path, prop.content);
+      });
+      card.appendChild(left);
+      card.appendChild(btn);
+      box.appendChild(card);
+    }
+    wrapper.appendChild(box);
+  }
+
+  async function loadProjectFiles() {
+    if (!state.activeProject) {
+      el.filesProjectLabel.textContent = "Aucun projet sélectionné";
+      el.filesNoProject.classList.remove("hidden");
+      el.filesWorkspace.classList.add("hidden");
+      return;
+    }
+
+    const name = state.activeProject.name;
+    el.filesProjectLabel.textContent = name;
+    el.filesNoProject.classList.add("hidden");
+    el.filesWorkspace.classList.remove("hidden");
+
+    const data = await apiJson(`/api/projects/${encodeURIComponent(name)}/files`);
+    const files = Array.isArray(data.files) ? data.files : [];
+    const backups = Array.isArray(data.backups) ? data.backups : [];
+
+    if (files.length === 0) {
+      el.projectFilesList.innerHTML = '<div class="muted-text small-note">Aucun fichier dans files/.</div>';
+    } else {
+      el.projectFilesList.innerHTML = files
+        .map(
+          (f) => `
+          <div class="file-list-row">
+            <button type="button" class="file-list-btn" data-open-file="${escapeHtml(f.path)}" title="${escapeHtml(f.path)}">
+              ${escapeHtml(f.path)}
+            </button>
+            <span class="muted-text small-note">${f.size_bytes} o</span>
+          </div>
+        `
+        )
+        .join("");
+
+      el.projectFilesList.querySelectorAll("[data-open-file]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const relPath = btn.getAttribute("data-open-file");
+          try {
+            const fileData = await apiJson(
+              `/api/projects/${encodeURIComponent(name)}/files/read`,
+              { method: "POST", body: JSON.stringify({ path: relPath }) }
+            );
+            el.fileEditorPath.value = fileData.path;
+            el.fileEditorContent.value = fileData.content;
+            el.fileEditorFeedback.classList.add("hidden");
+          } catch (err) {
+            el.fileEditorFeedback.textContent = err.message;
+            el.fileEditorFeedback.className = "alert-banner alert-error";
+            el.fileEditorFeedback.classList.remove("hidden");
+          }
+        });
+      });
+    }
+
+    if (backups.length === 0) {
+      el.projectBackupsList.innerHTML = '<div class="muted-text small-note">Aucune sauvegarde horodatée.</div>';
+    } else {
+      el.projectBackupsList.innerHTML = backups
+        .map(
+          (b) => `
+          <div class="file-list-row">
+            <span class="file-list-btn" title="${escapeHtml(b.path)}">${escapeHtml(b.path)}</span>
+            <span class="muted-text small-note">${b.size_bytes} o</span>
+          </div>
+        `
+        )
+        .join("");
+    }
+  }
+
+  function appendMessageElement(role, content = "", thinking = "", metaText = "", images = null) {
     if (el.chatEmptyState) {
       el.chatEmptyState.classList.add("hidden");
     }
@@ -483,6 +780,19 @@
     roleLabel.className = "message-role";
     roleLabel.textContent = role === "user" ? "Vous" : (state.selectedModel || "Assistant");
     wrapper.appendChild(roleLabel);
+
+    if (Array.isArray(images) && images.length > 0) {
+      const imgGrid = document.createElement("div");
+      imgGrid.className = "msg-images-grid";
+      for (const src of images) {
+        const img = document.createElement("img");
+        img.className = "msg-image-preview";
+        img.src = src.startsWith("data:") ? src : `data:image/png;base64,${src}`;
+        img.alt = "Image jointe";
+        imgGrid.appendChild(img);
+      }
+      wrapper.appendChild(imgGrid);
+    }
 
     let thinkingDetails = null;
     let thinkingBody = null;
@@ -508,6 +818,10 @@
     meta.className = metaText ? "message-meta" : "message-meta hidden";
     meta.textContent = metaText || "";
     wrapper.appendChild(meta);
+
+    if (role === "assistant" && content) {
+      renderFileProposals(wrapper, content);
+    }
 
     el.chatMessages.appendChild(wrapper);
     el.chatMessages.scrollTop = el.chatMessages.scrollHeight;
@@ -539,8 +853,11 @@
     });
     el.viewChat.classList.toggle("hidden", tabName !== "chat");
     el.viewProjects.classList.toggle("hidden", tabName !== "projects");
+    el.viewFiles.classList.toggle("hidden", tabName !== "files");
     if (tabName === "projects") {
       loadProjects();
+    } else if (tabName === "files") {
+      loadProjectFiles();
     }
   }
 
@@ -727,9 +1044,12 @@
       state.activeProjectChats = [];
       el.syspromptPanelTitle.textContent = "System prompt (session)";
       el.saveProjectSyspromptBtn.classList.add("hidden");
+      el.fileProposalsToggle.classList.add("hidden");
+      el.allowFileProposalsChk.checked = false;
       el.sessionSystemPrompt.value = "";
       clearChatCanvas();
       renderProjectsUI();
+      if (state.activeTab === "files") loadProjectFiles();
       return;
     }
 
@@ -737,6 +1057,7 @@
     state.activeProject = proj;
     el.syspromptPanelTitle.textContent = "System prompt (projet)";
     el.saveProjectSyspromptBtn.classList.remove("hidden");
+    el.fileProposalsToggle.classList.remove("hidden");
     el.sessionSystemPrompt.value = proj.system_prompt || "";
 
     if (proj.default_model && state.models.some((m) => m.name === proj.default_model)) {
@@ -748,6 +1069,7 @@
     clearChatCanvas();
     renderProjectsUI();
     await loadProjectChats(proj.name);
+    if (state.activeTab === "files") await loadProjectFiles();
   }
 
   async function loadChat(projectName, chatId) {
@@ -765,7 +1087,7 @@
     }
 
     for (const msg of state.messages) {
-      appendMessageElement(msg.role, msg.content, msg.thinking || "", msg.meta || "");
+      appendMessageElement(msg.role, msg.content, msg.thinking || "", msg.meta || "", msg.images || null);
     }
     renderProjectChats();
   }
@@ -829,9 +1151,26 @@
       return;
     }
 
-    const userMsg = { role: "user", content: text };
+    let fullContent = text;
+    if (state.pendingFiles.length > 0) {
+      const blocks = state.pendingFiles.map(
+        (f) => `[Fichier joint : ${f.name}]\n\`\`\`\n${f.content}\n\`\`\``
+      );
+      fullContent = (text ? `${text}\n\n` : "") + blocks.join("\n\n");
+    }
+
+    const attachedImages = state.pendingImages.map((img) => img.dataUrl);
+    const userMsg = { role: "user", content: fullContent };
+    if (attachedImages.length > 0) {
+      userMsg.images = attachedImages;
+    }
+
+    state.pendingImages = [];
+    state.pendingFiles = [];
+    renderPendingAttachments();
+
     state.messages.push(userMsg);
-    appendMessageElement("user", text);
+    appendMessageElement("user", fullContent, "", "", attachedImages);
 
     const assistantSlot = appendMessageElement("assistant", "");
     let assistantText = "";
@@ -852,6 +1191,7 @@
           messages: state.messages,
           project_name: state.activeProject ? state.activeProject.name : null,
           system_prompt: el.sessionSystemPrompt.value.trim() || null,
+          allow_file_proposals: Boolean(state.activeProject && el.allowFileProposalsChk.checked),
         }),
       });
 
@@ -914,6 +1254,7 @@
         if (assistantThinking) msgObj.thinking = assistantThinking;
         if (assistantMeta) msgObj.meta = assistantMeta;
         state.messages.push(msgObj);
+        renderFileProposals(assistantSlot.wrapper, assistantText);
       }
     } catch (err) {
       if (err.name === "AbortError") {
@@ -1087,8 +1428,96 @@
 
   document.addEventListener("keydown", (evt) => {
     if (evt.key === "Escape") {
+      if (!el.fileConfirmModal.classList.contains("hidden")) closeFileConfirmModal();
       if (!el.aboutModal.classList.contains("hidden")) closeAboutModal();
       if (!el.settingsModal.classList.contains("hidden")) closeSettingsModal();
+    }
+  });
+
+  el.attachImageBtn.addEventListener("click", () => el.attachImageInput.click());
+  el.attachFileBtn.addEventListener("click", () => el.attachFileInput.click());
+  el.attachImageInput.addEventListener("change", async (evt) => {
+    await handleAttachedFiles(evt.target.files);
+    evt.target.value = "";
+  });
+  el.attachFileInput.addEventListener("change", async (evt) => {
+    await handleAttachedFiles(evt.target.files);
+    evt.target.value = "";
+  });
+
+  el.chatForm.addEventListener("dragover", (evt) => {
+    evt.preventDefault();
+    el.chatForm.classList.add("drag-over");
+  });
+  el.chatForm.addEventListener("dragleave", () => {
+    el.chatForm.classList.remove("drag-over");
+  });
+  el.chatForm.addEventListener("drop", async (evt) => {
+    evt.preventDefault();
+    el.chatForm.classList.remove("drag-over");
+    if (evt.dataTransfer && evt.dataTransfer.files) {
+      await handleAttachedFiles(evt.dataTransfer.files);
+    }
+  });
+
+  el.refreshFilesBtn.addEventListener("click", loadProjectFiles);
+  el.fileEditorClearBtn.addEventListener("click", () => {
+    el.fileEditorPath.value = "";
+    el.fileEditorContent.value = "";
+    el.fileEditorFeedback.classList.add("hidden");
+  });
+  el.fileEditorAttachBtn.addEventListener("click", () => {
+    const content = el.fileEditorContent.value;
+    const name = el.fileEditorPath.value.trim() || "extrait.txt";
+    if (!content.trim()) return;
+    state.pendingFiles.push({ name, content, sizeBytes: content.length });
+    renderPendingAttachments();
+    switchTab("chat");
+  });
+  el.fileEditorPreviewBtn.addEventListener("click", () => {
+    if (!state.activeProject) return;
+    const relPath = el.fileEditorPath.value.trim();
+    if (!relPath) {
+      el.fileEditorFeedback.textContent = "Indiquez un chemin relatif (ex. notes/test.md).";
+      el.fileEditorFeedback.className = "alert-banner alert-error";
+      el.fileEditorFeedback.classList.remove("hidden");
+      return;
+    }
+    openFileConfirmModal(state.activeProject.name, relPath, el.fileEditorContent.value);
+  });
+
+  el.closeFileConfirmBtn.addEventListener("click", closeFileConfirmModal);
+  el.cancelFileConfirmBtn.addEventListener("click", closeFileConfirmModal);
+  el.fileConfirmModal.addEventListener("click", (evt) => {
+    if (evt.target === el.fileConfirmModal) closeFileConfirmModal();
+  });
+  el.commitFileWriteBtn.addEventListener("click", async () => {
+    const prop = state.pendingWriteProposal;
+    if (!prop) return;
+    el.commitFileWriteBtn.disabled = true;
+    try {
+      const res = await apiJson(
+        `/api/projects/${encodeURIComponent(prop.projectName)}/files/commit-write`,
+        {
+          method: "POST",
+          body: JSON.stringify({ path: prop.path, content: prop.content }),
+        }
+      );
+      closeFileConfirmModal();
+      const backupNote = res.backup_path ? ` (backup : .backups/${res.backup_path})` : "";
+      el.streamStatusText.textContent = `Fichier enregistré : files/${res.path}${backupNote}`;
+      if (state.activeTab === "files") {
+        el.fileEditorFeedback.textContent = `Fichier enregistré : files/${res.path}${backupNote}`;
+        el.fileEditorFeedback.className = "alert-banner alert-success";
+        el.fileEditorFeedback.classList.remove("hidden");
+        await loadProjectFiles();
+      }
+      await loadProjects();
+    } catch (err) {
+      el.confirmFileFeedback.textContent = err.message;
+      el.confirmFileFeedback.className = "alert-banner alert-error";
+      el.confirmFileFeedback.classList.remove("hidden");
+      el.commitFileWriteBtn.disabled = false;
     }
   });
 
@@ -1171,7 +1600,7 @@
   el.chatForm.addEventListener("submit", async (evt) => {
     evt.preventDefault();
     const text = el.chatInput.value.trim();
-    if (!text || state.streaming) return;
+    if ((!text && state.pendingImages.length === 0 && state.pendingFiles.length === 0) || state.streaming) return;
     el.chatInput.value = "";
     await sendChatMessage(text);
   });

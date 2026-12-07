@@ -78,5 +78,5 @@ Les modifications faites depuis le panneau **Settings** sont enregistrées dans 
 ## Suivi du projet
 
 - **Date :** 2026-12-07
-- **État actuel :** Étapes 1 et 2 complétées (fondations, `config.json`, détecteur matériel `hardware.py`, client Ollama HTTPX + fiche modèle `parse_model_bio`, détection installation Ollama CLI + dossier modèles dans Settings, bouton **Vider VRAM Ollama** pour ComfyUI, bouton `? À propos`, gestionnaire de projets `projects.py` avec `project.json` + `system_prompt` dédié + sauvegarde/chargement/suppression des conversations `chats/*.json`, serveur FastAPI sur port `8769` ; `49 passed` sous `pytest`).
-- **Prochaines étapes :** Voir `AGENTS.md` (Étape 3 : Vision, pièces jointes texte et édition sécurisée avec `.backups/` ; Étape 4 : Recherche Hugging Face assistée par LLM).
+- **État actuel :** Étapes 1 à 3 complétées (fondations, `config.json`, détecteur matériel `hardware.py`, client Ollama HTTPX + fiche modèle `parse_model_bio`, détection installation Ollama CLI + dossier modèles dans Settings, bouton **Vider VRAM Ollama**, bouton `? À propos`, gestionnaire de projets `projects.py` + conversations `chats/*.json`, Vision par glisser-déposer avec alerte modèle non-Vision, pièces jointes texte/code, éditeur sécurisé & propositions de fichiers avec diff et sauvegardes horodatées `.backups/` ; `51 passed` sous `pytest`).
+- **Prochaines étapes :** Voir `AGENTS.md` (Étape 4 : Recherche Hugging Face assistée par LLM + Pull Ollama).

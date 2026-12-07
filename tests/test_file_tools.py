@@ -6,7 +6,16 @@ from pathlib import Path
 
 import pytest
 
-from backend.file_tools import backup_file, resolve_safe_path, validate_project_name
+from backend.file_tools import (
+    backup_file,
+    commit_project_write,
+    list_project_backups,
+    list_project_files,
+    preview_project_write,
+    read_project_file,
+    resolve_safe_path,
+    validate_project_name,
+)
 
 
 @pytest.mark.parametrize(
@@ -66,3 +75,57 @@ def test_backup_file_creates_timestamped_non_overwriting_copies(tmp_path: Path) 
     assert b2 != b1
     assert b1.read_text(encoding="utf-8") == "print('v1')\n"
     assert b2.read_text(encoding="utf-8") == "print('v2')\n"
+
+
+def test_project_file_preview_commit_read_and_backups(tmp_path: Path) -> None:
+    proj_dir = tmp_path / "MonProjet"
+    (proj_dir / "files").mkdir(parents=True)
+    (proj_dir / ".backups").mkdir(parents=True)
+
+    # Aperçu création (ne doit rien écrire sur disque)
+    p1 = preview_project_write(proj_dir, "notes/intro.md", "# Titre\nLigne 1\n")
+    assert p1["exists"] is False
+    assert p1["will_backup"] is False
+    assert p1["lines_added"] == 2
+    assert not (proj_dir / "files" / "notes" / "intro.md").exists()
+
+    # Écriture réelle (création sans backup)
+    c1 = commit_project_write(proj_dir, "notes/intro.md", "# Titre\nLigne 1\n")
+    assert c1["written"] is True
+    assert c1["backup_path"] is None
+
+    # Lecture sécurisée
+    r1 = read_project_file(proj_dir, "notes/intro.md")
+    assert r1["content"] == "# Titre\nLigne 1\n"
+    assert r1["line_count"] == 2
+
+    # Aperçu modification
+    p2 = preview_project_write(proj_dir, "notes/intro.md", "# Titre\nLigne 2\n")
+    assert p2["exists"] is True
+    assert p2["will_backup"] is True
+    assert "-Ligne 1" in p2["diff"]
+    assert "+Ligne 2" in p2["diff"]
+
+    # Écriture modification -> crée backup dans .backups/
+    c2 = commit_project_write(proj_dir, "notes/intro.md", "# Titre\nLigne 2\n")
+    assert c2["backup_path"] is not None
+    assert (proj_dir / ".backups" / c2["backup_path"]).is_file()
+    assert (proj_dir / ".backups" / c2["backup_path"]).read_text(encoding="utf-8") == "# Titre\nLigne 1\n"
+
+    files = list_project_files(proj_dir)
+    backups = list_project_backups(proj_dir)
+    assert [f["path"] for f in files] == ["notes/intro.md"]
+    assert len(backups) == 1
+
+    # Rejet chemins interdits et binaires
+    with pytest.raises(ValueError):
+        read_project_file(proj_dir, "../project.json")
+    with pytest.raises(ValueError):
+        preview_project_write(proj_dir, ".backups/evil.txt", "x")
+    with pytest.raises(ValueError):
+        commit_project_write(proj_dir, "project.json", "{}")
+
+    bin_file = proj_dir / "files" / "image.bin"
+    bin_file.write_bytes(b"\x00\x01\x02\xff")
+    with pytest.raises(ValueError):
+        read_project_file(proj_dir, "image.bin")

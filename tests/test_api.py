@@ -152,7 +152,10 @@ def test_frontend_routes_served(tmp_path: Path) -> None:
         assert "@gmail.com" not in r_index.text
         assert "mailto:" not in r_index.text
         assert 'data-tab="projects"' in r_index.text
+        assert 'data-tab="files"' in r_index.text
         assert "view-projects" in r_index.text
+        assert "view-files" in r_index.text
+        assert "file-confirm-modal" in r_index.text
         assert "active-project-select" in r_index.text
 
         r_css = client.get("/static/style.css")
@@ -355,3 +358,82 @@ def test_projects_and_chats_api_and_system_prompt_injection(tmp_path: Path) -> N
         r_chat_del = client.delete(f"/api/projects/AtelierKrea/chats/{chat_id}")
         assert r_chat_del.status_code == 200
         assert client.get(f"/api/projects/AtelierKrea/chats/{chat_id}").status_code == 404
+
+
+def test_project_files_api_and_vision_chat_proposals(tmp_path: Path) -> None:
+    fake = _configure_test_app(tmp_path, online=True)
+    ws_dir = tmp_path / "workspace"
+    with TestClient(app) as client:
+        assert client.put("/api/settings", json={"workspace_root": str(ws_dir)}).status_code == 200
+        assert client.post("/api/projects", json={"name": "ProjetFichiers"}).status_code == 201
+
+        # Preview ne modifie pas le disque
+        r_prev = client.post(
+            "/api/projects/ProjetFichiers/files/preview-write",
+            json={"path": "scripts/hello.py", "content": "print('v1')\n"},
+        )
+        assert r_prev.status_code == 200
+        assert r_prev.json()["exists"] is False
+        assert r_prev.json()["will_backup"] is False
+        assert client.get("/api/projects/ProjetFichiers/files").json()["files"] == []
+
+        # Commit création
+        r_comm1 = client.post(
+            "/api/projects/ProjetFichiers/files/commit-write",
+            json={"path": "scripts/hello.py", "content": "print('v1')\n"},
+        )
+        assert r_comm1.status_code == 200
+        assert r_comm1.json()["backup_path"] is None
+
+        # Lecture
+        r_read = client.post(
+            "/api/projects/ProjetFichiers/files/read",
+            json={"path": "scripts/hello.py"},
+        )
+        assert r_read.status_code == 200
+        assert r_read.json()["content"] == "print('v1')\n"
+
+        # Commit modification -> backup automatique dans .backups/
+        r_comm2 = client.post(
+            "/api/projects/ProjetFichiers/files/commit-write",
+            json={"path": "scripts/hello.py", "content": "print('v2')\n"},
+        )
+        assert r_comm2.status_code == 200
+        assert r_comm2.json()["backup_path"] is not None
+
+        listing = client.get("/api/projects/ProjetFichiers/files").json()
+        assert len(listing["files"]) == 1
+        assert len(listing["backups"]) == 1
+
+        # Traversée rejetée
+        assert (
+            client.post(
+                "/api/projects/ProjetFichiers/files/read",
+                json={"path": "../project.json"},
+            ).status_code
+            == 422
+        )
+
+        # Chat avec image Vision + allow_file_proposals
+        with client.stream(
+            "POST",
+            "/api/chat",
+            json={
+                "model": "hf.co/user/model:Q4_K_M",
+                "project_name": "ProjetFichiers",
+                "allow_file_proposals": True,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "Analyse cette image",
+                        "images": ["data:image/png;base64,iVBORw0KGgo="],
+                    }
+                ],
+            },
+        ) as resp:
+            assert resp.status_code == 200
+            _ = list(resp.iter_lines())
+        assert fake.last_chat_kwargs is not None
+        assert fake.last_chat_kwargs["messages"][0]["role"] == "system"
+        assert "```file:" in fake.last_chat_kwargs["messages"][0]["content"]
+        assert fake.last_chat_kwargs["messages"][1]["images"] == ["data:image/png;base64,iVBORw0KGgo="]

@@ -19,6 +19,13 @@ from backend.config import (
     resolve_workspace_root,
     save_config,
 )
+from backend.file_tools import (
+    commit_project_write,
+    list_project_backups,
+    list_project_files,
+    preview_project_write,
+    read_project_file,
+)
 from backend.hardware import get_hardware_info
 from backend.ollama_client import (
     OllamaAPIError,
@@ -41,7 +48,7 @@ from backend.projects import (
 
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
 
-app = FastAPI(title="Easy Ollama Harness", version="0.2.0")
+app = FastAPI(title="Easy Ollama Harness", version="0.3.0")
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -76,8 +83,22 @@ class ChatRequest(BaseModel):
     messages: list[ChatMessageInput] = Field(..., min_length=1)
     project_name: str | None = None
     system_prompt: str | None = None
+    allow_file_proposals: bool = False
     num_ctx: int | None = Field(default=None, ge=512, le=2097152)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+
+
+class FileReadRequest(BaseModel):
+    """Requête de lecture sécurisée d'un fichier dans files/."""
+
+    path: str = Field(..., min_length=1)
+
+
+class FileWriteRequest(BaseModel):
+    """Requête d'aperçu ou d'écriture sécurisée d'un fichier dans files/."""
+
+    path: str = Field(..., min_length=1)
+    content: str = ""
 
 
 class ProjectCreateRequest(BaseModel):
@@ -301,6 +322,13 @@ async def api_chat(payload: ChatRequest, request: Request) -> StreamingResponse:
         except (ValueError, FileNotFoundError):
             pass
 
+    if payload.allow_file_proposals and payload.project_name:
+        file_hint = (
+            "Pour proposer la création ou modification d'un fichier dans le dossier du projet, "
+            "utilise un bloc :\n```file:chemin/relatif.ext\n<contenu complet>\n```"
+        )
+        sys_prompt = f"{sys_prompt}\n\n{file_hint}".strip() if sys_prompt else file_hint
+
     if sys_prompt:
         messages = [{"role": "system", "content": sys_prompt}, *messages]
 
@@ -475,6 +503,73 @@ async def api_delete_project_chat(
     ws = resolve_workspace_root(cfg)
     try:
         return delete_chat(ws, name, chat_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/projects/{name}/files")
+async def api_list_project_files(name: str, request: Request) -> dict[str, Any]:
+    """Liste les fichiers du dossier files/ et les sauvegardes .backups/ d'un projet."""
+    cfg = _get_active_config(request)
+    ws = resolve_workspace_root(cfg)
+    try:
+        proj = get_project(ws, name)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    proj_dir = Path(proj["path"])
+    return {
+        "files": list_project_files(proj_dir),
+        "backups": list_project_backups(proj_dir),
+    }
+
+
+@app.post("/api/projects/{name}/files/read")
+async def api_read_project_file(
+    name: str, payload: FileReadRequest, request: Request
+) -> dict[str, Any]:
+    """Lit un fichier texte dans <projet>/files/ de façon sécurisée."""
+    cfg = _get_active_config(request)
+    ws = resolve_workspace_root(cfg)
+    try:
+        proj = get_project(ws, name)
+        return read_project_file(Path(proj["path"]), payload.path)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/projects/{name}/files/preview-write")
+async def api_preview_project_write(
+    name: str, payload: FileWriteRequest, request: Request
+) -> dict[str, Any]:
+    """Calcule l'aperçu et le diff unifié avant écriture dans <projet>/files/."""
+    cfg = _get_active_config(request)
+    ws = resolve_workspace_root(cfg)
+    try:
+        proj = get_project(ws, name)
+        return preview_project_write(Path(proj["path"]), payload.path, payload.content)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/projects/{name}/files/commit-write")
+async def api_commit_project_write(
+    name: str, payload: FileWriteRequest, request: Request
+) -> dict[str, Any]:
+    """Sauvegarde l'existant dans .backups/ puis écrit atomiquement dans <projet>/files/."""
+    cfg = _get_active_config(request)
+    ws = resolve_workspace_root(cfg)
+    try:
+        proj = get_project(ws, name)
+        return commit_project_write(Path(proj["path"]), payload.path, payload.content)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

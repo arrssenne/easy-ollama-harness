@@ -21,9 +21,7 @@
       <nav class="main-tabs" aria-label="Navigation principale">
         <button class="tab-btn active" type="button" data-tab="chat">Chat</button>
         <button class="tab-btn" type="button" data-tab="projects">Projets</button>
-        <button class="tab-btn" type="button" disabled title="Disponible à l'Étape 3">
-          Fichiers &amp; Vision <span class="tab-tag">Étape 3</span>
-        </button>
+        <button class="tab-btn" type="button" data-tab="files">Fichiers &amp; Vision</button>
         <button class="tab-btn" type="button" disabled title="Disponible à l'Étape 4">
           Hugging Face <span class="tab-tag">Étape 4</span>
         </button>
@@ -199,13 +197,29 @@
         </div>
 
         <form id="chat-form" class="composer">
+          <div id="vision-warning-banner" class="alert-banner alert-warning hidden">
+            Attention : le modèle actif ne prend pas en charge la Vision (texte seul). Changez de modèle ou retirez l'image.
+          </div>
+          <div id="chat-attachments" class="attachments-strip hidden"></div>
+          <input id="attach-image-input" type="file" accept="image/*" multiple class="hidden" />
+          <input id="attach-file-input" type="file" accept=".txt,.md,.py,.json,.csv,.yaml,.yml,.js,.ts,.html,.css,.bat,.sh,.toml,.ini,.log" multiple class="hidden" />
           <textarea
             id="chat-input"
             rows="3"
-            placeholder="Écrivez votre message… (Entrée pour envoyer, Maj+Entrée pour nouvelle ligne)"
+            placeholder="Écrivez votre message ou glissez-déposez des images/fichiers… (Entrée pour envoyer, Maj+Entrée pour nouvelle ligne)"
           ></textarea>
           <div class="composer-footer">
             <div class="composer-left">
+              <button id="attach-image-btn" class="btn btn-ghost btn-sm" type="button" title="Attacher une image (modèles Vision)">
+                🖼 Image
+              </button>
+              <button id="attach-file-btn" class="btn btn-ghost btn-sm" type="button" title="Joindre un fichier texte/code au contexte">
+                📎 Fichier
+              </button>
+              <label id="file-proposals-toggle" class="inline-check hidden" title="Permet au LLM de proposer des blocs ```file:chemin``` à valider avant écriture">
+                <input id="allow-file-proposals-chk" type="checkbox" />
+                <span>Propositions fichiers</span>
+              </label>
               <button id="new-chat-btn" class="btn btn-ghost btn-sm" type="button">
                 Nouveau chat
               </button>
@@ -277,6 +291,77 @@
 
         <section class="projects-list-panel">
           <div id="projects-list" class="projects-grid"></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- Vue Fichiers & Vision -->
+    <section id="view-files" class="projects-stage hidden" aria-label="Fichiers sécurisés du projet">
+      <div class="projects-header">
+        <div>
+          <h2>Fichiers du projet &amp; Sauvegardes (<code>.backups/</code>)</h2>
+          <p class="muted-text small-note">
+            Projet actif : <strong id="files-project-label">Aucun projet sélectionné</strong>
+          </p>
+        </div>
+        <div class="topbar-actions">
+          <button id="refresh-files-btn" class="btn btn-ghost btn-sm" type="button">↻ Rafraîchir</button>
+        </div>
+      </div>
+
+      <div id="files-no-project" class="empty-state">
+        <div class="empty-icon">◈</div>
+        <h3>Aucun projet actif</h3>
+        <p class="muted-text">
+          Sélectionnez ou créez un projet dans l'onglet <strong>Projets</strong> pour parcourir, éditer et sauvegarder ses fichiers dans <code>files/</code>.
+        </p>
+      </div>
+
+      <div id="files-workspace" class="files-layout hidden">
+        <div class="files-sidebar-col">
+          <section class="panel">
+            <div class="panel-header">
+              <h2>Fichiers (<code>files/</code>)</h2>
+            </div>
+            <div id="project-files-list" class="files-list"></div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <h2>Sauvegardes (<code>.backups/</code>)</h2>
+            </div>
+            <div id="project-backups-list" class="files-list"></div>
+          </section>
+        </div>
+
+        <section class="panel file-editor-panel">
+          <div class="panel-header">
+            <h2>Éditeur sécurisé</h2>
+            <div class="panel-actions">
+              <button id="file-editor-clear-btn" class="btn btn-ghost btn-xs" type="button">Nouveau</button>
+              <button id="file-editor-attach-btn" class="btn btn-secondary btn-xs" type="button">Joindre au Chat</button>
+            </div>
+          </div>
+
+          <div class="settings-form">
+            <label class="field">
+              <span>Chemin relatif dans <code>files/</code></span>
+              <input id="file-editor-path" type="text" placeholder="ex. notes/resume.md ou script.py" />
+            </label>
+
+            <label class="field">
+              <span>Contenu UTF-8</span>
+              <textarea id="file-editor-content" rows="16" class="code-textarea" placeholder="Sélectionnez un fichier à gauche ou rédigez un nouveau fichier…"></textarea>
+            </label>
+
+            <div id="file-editor-feedback" class="alert-banner hidden"></div>
+
+            <div class="modal-footer">
+              <button id="file-editor-preview-btn" class="btn btn-emerald" type="button">
+                Aperçu Diff &amp; Enregistrer
+              </button>
+            </div>
+          </div>
         </section>
       </div>
     </section>
@@ -382,7 +467,7 @@
           <dl class="about-list">
             <div>
               <dt>Application</dt>
-              <dd>Easy Ollama Harness · <strong>v0.2.0</strong> (Étape 2)</dd>
+              <dd>Easy Ollama Harness · <strong>v0.3.0</strong> (Étape 3)</dd>
             </div>
             <div>
               <dt>Auteur</dt>
@@ -423,6 +508,29 @@
 
         <div class="modal-footer">
           <button id="close-about-footer-btn" class="btn btn-secondary" type="button">Fermer</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale confirmation écriture fichier -->
+  <div id="file-confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="file-confirm-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="file-confirm-title">Confirmer l'écriture sécurisée</h2>
+        <button id="close-file-confirm-btn" class="btn btn-ghost btn-sm" type="button" aria-label="Fermer">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="file-confirm-meta">
+          <span id="confirm-file-mode" class="badge badge-violet">Création</span>
+          <span id="confirm-file-path" class="mono-path"></span>
+        </div>
+        <div id="confirm-file-backup-note" class="muted-text small-note"></div>
+        <div id="confirm-file-diff" class="diff-viewer"></div>
+        <div id="confirm-file-feedback" class="alert-banner hidden"></div>
+        <div class="modal-footer">
+          <button id="cancel-file-confirm-btn" class="btn btn-ghost" type="button">Annuler</button>
+          <button id="commit-file-write-btn" class="btn btn-emerald" type="button">Confirmer l'écriture</button>
         </div>
       </div>
     </div>

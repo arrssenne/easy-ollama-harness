@@ -108,16 +108,18 @@ Antigravity Easy Ollama Harness/   (dépôt Git: easy-ollama-harness)
 | `GET` | `/api/projects/{name}/chats/{chat_id}` | Charge une conversation sauvegardée complète |
 | `PUT` | `/api/projects/{name}/chats/{chat_id}` | Sauvegarde les messages (titre auto depuis le 1er message `user`) |
 | `DELETE` | `/api/projects/{name}/chats/{chat_id}` | Supprime une conversation sauvegardée |
+| `GET` | `/api/projects/{name}/files` | Liste les fichiers dans `files/` et sauvegardes dans `.backups/` |
+| `POST` | `/api/projects/{name}/files/read` | Lit un fichier texte UTF-8 dans `files/` (validation `is_relative_to`) |
+| `POST` | `/api/projects/{name}/files/preview-write` | Calcule aperçu + diff unifié sans modifier le disque |
+| `POST` | `/api/projects/{name}/files/commit-write` | Sauvegarde l'existant dans `.backups/` puis écrit atomiquement dans `files/` |
 
 Format des événements NDJSON émis par `POST /api/chat` :
 - `{"type": "token", "content": "...", "thinking": "..."}`
 - `{"type": "done", "eval_count": 42, "prompt_eval_count": 15, "total_duration_ms": 812.5, "tokens_per_sec": 51.7}`
 - `{"type": "error", "detail": "..."}`
 
-### Endpoints prévus (Étapes 3 et 4 — à implémenter ensuite)
+### Endpoints prévus (Étape 4 — à implémenter ensuite)
 
-- **Étape 3 (Fichiers sécurisés & Vision) :**
-  - `GET /api/projects/{name}/files`, `POST /api/projects/{name}/files/read`, `POST /api/projects/{name}/files/preview-write`, `POST /api/projects/{name}/files/commit-write`
 - **Étape 4 (Hugging Face + Pull Ollama) :**
   - `GET /api/hf/search?q=...&sort=...&limit=...`
   - `POST /api/hf/assistant` (mini-chat relié au modèle local avec contexte matériel)
@@ -139,10 +141,10 @@ Format des événements NDJSON émis par `POST /api/chat` :
   - [x] CRUD projets sous `<workspace_root>/<projet>/` (`project.json`, `chats/`, `files/`, `.backups/`)
   - [x] `system_prompt` par projet + sauvegarde/chargement/suppression JSON des discussions (`backend/projects.py` + `tests/test_projects.py`)
   - [x] Activation de l'onglet Projets et sauvegarde auto des chats dans le frontend
-- [ ] **Étape 3 — Vision, Pièces jointes texte & Édition sécurisée avec Backup :**
-  - [ ] Glisser-déposer d'images (encodage base64) + alerte si modèle non-Vision
-  - [ ] Attachement de fichiers texte/code (`.txt`, `.md`, `.py`, `.json`, `.csv`)
-  - [ ] Proposition d'écriture/modification de fichier dans `files/` avec diff/aperçu, confirmation explicite et backup horodaté dans `.backups/`
+- [x] **Étape 3 — Vision, Pièces jointes texte & Édition sécurisée avec Backup :**
+  - [x] Glisser-déposer d'images (encodage base64) + alerte si modèle non-Vision
+  - [x] Attachement de fichiers texte/code (`.txt`, `.md`, `.py`, `.json`, `.csv`, etc.)
+  - [x] Proposition d'écriture/modification de fichier dans `files/` avec diff/aperçu, confirmation explicite et backup horodaté dans `.backups/` (`backend/file_tools.py` + onglet `Fichiers & Vision`)
 - [ ] **Étape 4 — Recherche Hugging Face assistée par LLM & Téléchargement Ollama :**
   - [ ] Implémenter `backend/hf_client.py` (`https://huggingface.co/api/models` filtré GGUF)
   - [ ] Mini-chat conseiller matériel/modèles dans l'onglet Hugging Face
