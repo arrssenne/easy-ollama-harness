@@ -1,5 +1,7 @@
 # Easy Ollama Harness
 
+> **Statut :** Version bêta — en cours de développement actif.
+
 Harnais web local simple, modulaire et sans build frontend pour piloter **Ollama** sur votre machine :
 - Détection du matériel local (CPU, RAM système, GPU et VRAM disponible).
 - Fiche d'information (« biographie ») détaillée de chaque modèle local via `/api/show` (Vision vs Texte seul, Tool calling, Thinking, architecture, quantification, contexte maximal supporté, indice heuristique *uncensored/abliterated*).
